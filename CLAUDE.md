@@ -55,6 +55,10 @@
   in that case (its uplift pass) and the shear walls' connections in it, so its combinations with W balance too
   (`Imbalance`, `ConnectionsUp`); in the window, the case picked under Wind is the combinations' W. Gravity free bodies check
   ΣFz and ΣM too (`FreeBody.OutOfBalance`), every member and the whole structure by `GravityBalance` (in `FoundationCheck.Run`).
+  **The roof is a member** (owner 2026-11-11, gravity and wind): `FreeBody.RoofMember` (the roof level's id). Its body
+  (`OfRoof`) has its loads E (`GravityLoadPath.PlateLoads`, kind by kind at their resultants) and each wall's and beam's
+  share I, up, placed on plan (`PlanStart`, `PlanEnd`); a top wall or beam has the same I, down, `Other` the roof (never E).
+  In a wind case those pairs carry the roof's wind too: the ties ("(the ties)"). The 3D view cannot pick the roof yet.
   Upper beam ends and column bases carrying hold-downs: the net force on each support at worst (`UpperUplift`, step 5;
   SWC sizes their connection for the hold-downs alone: conservative, the owner's choice for now). Every diaphragm too
   (step 6): its own wind (`Lateral.Diaphragms`), the walls' shears under it and from above as pairs (`ShearPairs`, in

@@ -36,7 +36,9 @@ namespace LoadManager
             // can balance with a load left off it, so the floors' account is checked first
             foreach (var ac in path.AreaChecks.Where(x => !x.Ok))
                 r.Problems.Add(new FoundationProblem { Id = ac.Diaphragm, Message = $"{b.Level(ac.LevelId)?.Name}: {ac}. Draw the wall or beam that carries it." });
+            // every wall, beam and column, and the roof (owner 2026-11-11: a member, its loads reaching them as pairs)
             var ids = b.Walls.Select(w => w.Id).Concat(b.Beams.Select(m => m.Id)).Concat(b.Columns.Select(c => c.Id)).ToList();
+            if (FreeBody.RoofMember(b) is string roof && path.PlateLoads.Any(x => x.LevelId == roof)) ids.Add(roof);
             foreach (var id in ids)
             {
                 var fb = FreeBody.Of(b, s, path, id);

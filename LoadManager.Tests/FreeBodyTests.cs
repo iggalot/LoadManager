@@ -14,8 +14,8 @@ namespace LoadManager.Tests
 
         /// <summary>
         /// A wall from the ground to the roof (19 ft), 30 ft long, Level 2 at 10 ft. Level 2 D 12 psf over 6 ft: 72 plf;
-        /// roof D 15 over 10 ft: 150 plf; walls 10 psf. Free body of the whole wall: E 72 × 30 = 2160 at 10 ft and
-        /// 150 × 30 = 4500 at 19 ft; W 10 × 19 × 30 = 5700; S under it 412 plf (72 + 150 + 9 × 10 above Level 2, 10 × 10 below)
+        /// roof D 15 over 10 ft: 150 plf; walls 10 psf. Free body of the whole wall: E 72 × 30 = 2160 at 10 ft, and the
+        /// roof (a member, owner 2026-11-11: I, Other the roof) 150 × 30 = 4500 at 19 ft; W 10 × 19 × 30 = 5700; S under it 412 plf (72 + 150 + 9 × 10 above Level 2, 10 × 10 below)
         /// × 30 = 12,360 = 2160 + 4500 + 5700. Nothing between its own two stories: they are inside it.
         /// </summary>
         [TestMethod]
@@ -38,9 +38,13 @@ namespace LoadManager.Tests
             var fb = FreeBody.Of(b, LoadSection.Read(b), null, s.Id);
             Assert.AreEqual("wall", fb.Kind);
             var ext = fb.Of(FreeBodyPart.External).ToList();
-            Assert.AreEqual(2, ext.Count);
+            Assert.AreEqual(1, ext.Count, "the floor; the roof is a member (owner 2026-11-11)");
             Assert.AreEqual(72, ext.Single(f => f.Z == 10).Load.Dead, Tol);
-            Assert.AreEqual(150, ext.Single(f => f.Z == 19).Load.Dead, Tol);
+            var roof = fb.Of(FreeBodyPart.Internal).Single();
+            Assert.AreEqual(FreeBody.RoofMember(b), roof.Other, "the roof bears on it: a pair with the roof's free body");
+            Assert.IsFalse(roof.Up);
+            Assert.AreEqual(19, roof.Z, Tol);
+            Assert.AreEqual(150, roof.Load.Dead, Tol);
             Assert.AreEqual(5700, fb.Total(FreeBodyPart.Weight, null), Tol);
             var sup = fb.Of(FreeBodyPart.Support).Single();
             Assert.AreEqual(0, sup.Z, Tol);
@@ -48,7 +52,6 @@ namespace LoadManager.Tests
             Assert.IsTrue(sup.Up);
             Assert.AreEqual(12360, fb.Total(FreeBodyPart.Support, null), Tol);
             Assert.AreEqual(0, fb.Imbalance(null), Tol);
-            Assert.IsFalse(fb.Of(FreeBodyPart.Internal).Any());
             var c = fb.Combinations(DesignMethod.Asd);
             Assert.IsTrue(c.Count > 0);
             Assert.IsTrue(c.All(x => System.Math.Abs(fb.Imbalance(x)) < Tol));
@@ -181,7 +184,7 @@ namespace LoadManager.Tests
             var g = GravityBalance.Run(b, s, path);
             Assert.AreEqual(0, g.Problems.Count, string.Join("\n", g.Problems.Select(p => p.Message)));
             Assert.AreEqual(g.Bodies.Count, g.Balanced.Count);
-            Assert.AreEqual(b.Walls.Count + b.Beams.Count + b.Columns.Count, g.Bodies.Count);
+            Assert.AreEqual(b.Walls.Count + b.Beams.Count + b.Columns.Count + 1, g.Bodies.Count, "every member and the roof");
             Assert.IsNull(g.WholeOutOfBalance);
 
             // a load put in the wrong place along its member: ΣFz still right, ΣM shows it
@@ -192,6 +195,47 @@ namespace LoadManager.Tests
             p0.A += 3; p0.B += 3;
             Assert.AreEqual(0, moved.Imbalance(d), Tol, "ΣFz does not see it");
             StringAssert.StartsWith(moved.OutOfBalance(d) ?? "", "ΣM", "ΣM does");
+        }
+
+        /// <summary>
+        /// The roof a member in a wind case (owner 2026-11-11: its gravity and its wind reach the walls as pairs): a flat roof
+        /// 30 × 20 ft on four walls, lifted 30 psf. Its own wind E −30 × 600 = 18,000 lb up; the walls hold it down at the ties
+        /// (I, down on the roof); each wall has the same tie pulling it up (I, Other the roof). Both balance in every combination,
+        /// and so does the whole, the roof inside it.
+        /// </summary>
+        [TestMethod]
+        public void TheRoof_AMember_ItsWindTiedToTheWalls()
+        {
+            var b = Building.New("One");
+            b.Roof.Shape = RoofShape.Flat;
+            b.Roof.Overhang = 0;
+            var rf = b.AddLevel("Roof", 10);
+            b.AddDiaphragm(rf, new Rect2(0, 0, 30, 20));
+            var sw = b.AddWall(b.Ground, rf, 0, 0, 30, 0);
+            b.AddWall(b.Ground, rf, 0, 20, 30, 20);
+            b.AddWall(b.Ground, rf, 0, 0, 0, 20);
+            b.AddWall(b.Ground, rf, 30, 0, 30, 20);
+            LoadSection.SetLevel(b, rf.Id, new AreaLoad { Dead = 15, RoofLive = 20 });
+            LoadSection.SetWallDead(b, 10);
+            var s = LoadSection.Read(b);
+            var up = WindUplift.Run(b, s, new[] { new RoofWindCase { Name = "uniform", PressureAt = (x, y) => -30 } }, null);
+            string roof = FreeBody.RoofMember(b);
+            Assert.AreEqual(rf.Id, roof);
+
+            var rb = FreeBody.OfBody(b, s, null, new[] { roof }, null, up, "uniform");
+            double ownWind = rb.Of(FreeBodyPart.External).Where(f => f.IsWind)
+                .Sum(f => (f.Up ? -1 : 1) * f.Load.Winds["uniform"] * (f.IsLine ? f.B - f.A : 1));
+            Assert.AreEqual(18000, System.Math.Abs(ownWind), 1, "the roof's own wind, all of it");
+            Assert.IsTrue(rb.Of(FreeBodyPart.Internal).Any(f => f.What.EndsWith("(the ties)")), "the ties to the walls");
+            Assert.IsTrue(rb.Combinations(DesignMethod.Asd).All(x => rb.OutOfBalance(x) == null), "the roof: ΣFz and ΣM, every combination");
+
+            var wall = FreeBody.OfBody(b, s, null, new[] { sw.Id }, null, up, "uniform");
+            Assert.IsTrue(wall.Of(FreeBodyPart.Internal).Where(f => f.Load.Wind("uniform") != 0).All(f => f.Other == roof), "the wind reaches the wall from the roof");
+            Assert.IsTrue(wall.Combinations(DesignMethod.Asd).All(x => wall.OutOfBalance(x) == null), "the wall, every combination");
+
+            var all = FreeBody.OfBody(b, s, null, b.Walls.Select(w => w.Id).Concat(new[] { roof }), null, up, "uniform");
+            Assert.IsFalse(all.Of(FreeBodyPart.Internal).Any(), "the whole: no cut");
+            Assert.IsTrue(all.Combinations(DesignMethod.Asd).All(x => all.OutOfBalance(x) == null), "the whole, every combination");
         }
 
         /// <summary>
@@ -226,7 +270,7 @@ namespace LoadManager.Tests
             Assert.AreEqual(0, lower.Imbalance(d), Tol);
 
             var upper = FreeBody.Of(b, s, null, up.Id);
-            var under = upper.Of(FreeBodyPart.Internal).Single();
+            var under = upper.Of(FreeBodyPart.Internal).Single(f => f.Other != FreeBody.RoofMember(b));
             Assert.AreEqual(lo.Id, under.Other);
             Assert.IsTrue(under.Up, "the lower wall holds it up");
             Assert.IsFalse(upper.Of(FreeBodyPart.Support).Any(), "not on the foundation");
@@ -234,12 +278,23 @@ namespace LoadManager.Tests
 
             var stack = FreeBody.OfBody(b, s, null, new[] { lo.Id, up.Id });
             Assert.AreEqual(2, stack.InsideForces.Count());
-            Assert.IsFalse(stack.Of(FreeBodyPart.Internal).Any(), "nothing cut: E, W and S only");
+            Assert.IsTrue(stack.Of(FreeBodyPart.Internal).All(f => f.Other == FreeBody.RoofMember(b)), "cut from the roof only");
             Assert.AreEqual(0, stack.Imbalance(d), Tol);
             Assert.AreEqual(lower.Total(FreeBodyPart.Support, d), stack.Total(FreeBodyPart.Support, d), Tol, "the foundation holds the stack");
 
-            var all = FreeBody.OfBody(b, s, null, b.Walls.Select(w => w.Id));
-            Assert.IsFalse(all.Of(FreeBodyPart.Internal).Any(), "the whole structure: no cut");
+            var walls = FreeBody.OfBody(b, s, null, b.Walls.Select(w => w.Id));
+            Assert.IsTrue(walls.Of(FreeBodyPart.Internal).All(f => f.Other == FreeBody.RoofMember(b)), "the walls alone: cut from the roof");
+            Assert.AreEqual(0, walls.Imbalance(d), Tol);
+
+            // the roof's own free body: its loads (E) on the walls under it (I, up): 10 psf × 30 × 20 = 6000 D
+            var roofBody = FreeBody.Of(b, s, null, FreeBody.RoofMember(b));
+            Assert.IsNotNull(roofBody);
+            Assert.AreEqual(6000, roofBody.Total(FreeBodyPart.External, d), Tol);
+            Assert.IsTrue(roofBody.Of(FreeBodyPart.Internal).All(f => f.Up));
+            Assert.IsTrue(roofBody.Combinations(DesignMethod.Asd).All(x => roofBody.OutOfBalance(x) == null), "ΣFz and ΣM, every combination");
+
+            var all = FreeBody.OfBody(b, s, null, b.Walls.Select(w => w.Id).Concat(new[] { FreeBody.RoofMember(b) }));
+            Assert.IsFalse(all.Of(FreeBodyPart.Internal).Any(), "the whole structure, roof and all: no cut");
             Assert.AreEqual(0, all.Imbalance(d), Tol);
         }
     }

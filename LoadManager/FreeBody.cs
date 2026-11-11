@@ -48,6 +48,12 @@ namespace LoadManager
         public ServiceLoad Load { get; set; } = new ServiceLoad();
         /// <summary>It acts upward (what holds the member up); else downward.</summary>
         public bool Up { get; set; }
+        /// <summary>
+        /// The line on plan its <see cref="A"/> and <see cref="B"/> are measured along when that is not its member's own (the
+        /// roof's forces: each wall or beam under it, along that one; a resultant of its area loads, a point). Null: its member's.
+        /// </summary>
+        public Point2? PlanStart { get; set; }
+        public Point2? PlanEnd { get; set; }
 
         /// <summary>
         /// Its size in a combination (plf or lb), the factors as written: the gravity loads (D, L, Lr, S) and, on a free body
@@ -238,6 +244,12 @@ namespace LoadManager
         /// <summary>Where on plan a gravity force acts: a step of a line load (uniform over it) at its middle, a point load at its place.</summary>
         public Point2 WhereOf(FreeBodyForce f)
         {
+            if (f.PlanStart is Point2 ps)
+            {
+                var pe = f.PlanEnd ?? ps;
+                double len = Math.Sqrt((pe.X - ps.X) * (pe.X - ps.X) + (pe.Y - ps.Y) * (pe.Y - ps.Y)), t = f.IsLine ? (f.A + f.B) / 2 : f.A;
+                return len < 1e-9 ? ps : new Point2(ps.X + (pe.X - ps.X) * t / len, ps.Y + (pe.Y - ps.Y) * t / len);
+            }
             var m = MemberOf(f.Member);
             if (m == null) return new Point2(0, 0);
             return m.Kind == "column" ? m.Start : m.At(f.IsLine ? (f.A + f.B) / 2 : f.A);
@@ -402,6 +414,7 @@ namespace LoadManager
                     case Wall w: one = OfWall(b, s, path, w); break;
                     case Beam m: one = OfBeam(b, path, m); break;
                     case Column c: one = OfColumn(b, path, c); break;
+                    case Level lv when lv.Id == RoofMember(b): one = OfRoof(b, path, lv); break;
                     default: continue;
                 }
                 AddWind(b, one, lateral, pairs);
@@ -432,7 +445,8 @@ namespace LoadManager
             foreach (var f in w?.Forces.Where(f => Math.Abs(f.Load.PathWind) > 1e-9) ?? Enumerable.Empty<FreeBodyForce>())
                 fb.Forces.Add(new FreeBodyForce
                 {
-                    Part = f.Part, What = $"{f.What}: the roof's wind", Member = f.Member, Other = f.Other, Inside = f.Inside, Z = f.Z, A = f.A, B = f.B, Up = f.Up,
+                    Part = f.Part, What = $"{f.What}: the roof's wind" + (f.Other != null && f.Other == RoofMember(b) || f.Member == RoofMember(b) && f.Other != null ? " (the ties)" : ""),
+                    Member = f.Member, Other = f.Other, Inside = f.Inside, Z = f.Z, A = f.A, B = f.B, Up = f.Up, PlanStart = f.PlanStart, PlanEnd = f.PlanEnd,
                     Load = new ServiceLoad { Winds = new Dictionary<string, double> { [windCase] = f.Load.PathWind } },
                 });
             return fb;
@@ -583,7 +597,8 @@ namespace LoadManager
 
         private static double Elev(Building b, string levelId) => b.Level(levelId)?.Elevation ?? 0;
 
-        private static void AddProfile(FreeBody fb, LoadProfile p, FreeBodyPart part, string what, double z, bool up, string other = null)
+        private static void AddProfile(FreeBody fb, LoadProfile p, FreeBodyPart part, string what, double z, bool up, string other = null,
+                                       Point2? planStart = null, Point2? planEnd = null)
         {
             foreach (var st in p?.Steps ?? new List<ProfileStep>())
             {
@@ -592,8 +607,59 @@ namespace LoadManager
                 var last = fb.Forces.LastOrDefault();
                 if (last != null && last.Part == part && last.What == what && last.Other == other && Math.Abs(last.Z - z) < 1e-9 && last.Up == up && Math.Abs(last.B - st.A) < 1e-6 && SameLoad(last.Load, load))
                 { last.B = st.B; continue; }
-                fb.Forces.Add(new FreeBodyForce { Part = part, What = what, Member = fb.Id, Other = other, Z = z, A = st.A, B = st.B, Load = load, Up = up });
+                fb.Forces.Add(new FreeBodyForce { Part = part, What = what, Member = fb.Id, Other = other, Z = z, A = st.A, B = st.B, Load = load, Up = up, PlanStart = planStart, PlanEnd = planEnd });
             }
+        }
+
+        /// <summary>The roof as a member (owner 2026-11-11): the roof level's ID stands for it (null: no roof level).</summary>
+        public static string RoofMember(Building b) => b?.RoofLevel()?.Id;
+
+        /// <summary>
+        /// The roof's free body (owner 2026-11-11: the roof is a member, its gravity loads and its wind reach the walls and beams
+        /// under it as pairs): E its area loads as applied, each plate's kind by kind at its own resultant
+        /// (<see cref="GravityLoadPath.PlateLoad"/>), the roof's wind too in the uplift pass; I each wall's and beam's reaction
+        /// holding it up (or down, the ties), step by step along it, the other half of what the roof puts on that member.
+        /// </summary>
+        private static FreeBody OfRoof(Building b, GravityLoadPath.Result path, Level lv)
+        {
+            double z = lv.Elevation;
+            var box = b.RoofPlan();
+            var fb = New(lv.Id, "roof", new Point2(box.X0, box.Y0), new Point2(box.X1, box.Y1), z, z);
+            var kinds = new[] { (LoadType.Dead, "dead load"), (LoadType.Live, "live load"), (LoadType.RoofLive, "roof live load"), (LoadType.Snow, "snow"), (LoadType.Wind, "wind") };
+            foreach (var pl in path.PlateLoads.Where(x => x.LevelId == lv.Id))
+                foreach (var (t, name) in kinds)
+                {
+                    var at = pl.At(t);
+                    if (at == null) continue;
+                    double f = pl.Total.Of(t);
+                    var load = new ServiceLoad();
+                    switch (t)
+                    {
+                        case LoadType.Dead: load.Dead = f; break;
+                        case LoadType.Live: load.Live = f; break;
+                        case LoadType.RoofLive: load.RoofLive = f; break;
+                        case LoadType.Snow: load.Snow = f; break;
+                        default: load.PathWind = f; break;
+                    }
+                    fb.Forces.Add(new FreeBodyForce
+                    {
+                        Part = FreeBodyPart.External, What = $"Its {name}, {pl.Diaphragm ?? "the roof"} ({pl.Framing}, {pl.Area:#,0} sq ft)", Member = fb.Id, Z = z,
+                        A = 0, B = 0, Load = load, PlanStart = at, PlanEnd = at,
+                    });
+                }
+            // what holds it: each wall topped at the roof and each beam at it, its share of the roof along it
+            foreach (var r in path.Values.Where(x => x.LevelId == lv.Id))
+                if (b.Find(r.WallId) is Wall w)
+                    AddProfile(fb, r.FromLevelProfile, FreeBodyPart.Internal, $"{w.Id} under it", z, true, w.Id, w.Start, w.End);
+            foreach (var r in path.Beams.Values.Where(x => x.LevelId == lv.Id))
+                if (b.Find(r.BeamId) is Beam m)
+                {
+                    if (r.FromLevelProfile != null && !r.FromLevelProfile.IsEmpty) AddProfile(fb, r.FromLevelProfile, FreeBodyPart.Internal, $"{m.Id} under it", z, true, m.Id, m.Start, m.End);
+                    else if (!r.FromLevel.IsEmpty)
+                        fb.Forces.Add(new FreeBodyForce { Part = FreeBodyPart.Internal, What = $"{m.Id} under it", Member = fb.Id, Other = m.Id, Z = z, A = 0, B = r.Span, Load = ServiceLoad.Of(r.FromLevel), Up = true, PlanStart = m.Start, PlanEnd = m.End });
+                }
+            if (!path.PlateLoads.Any(x => x.LevelId == lv.Id)) fb.Notes.Add("The load path has no roof plates (nothing drawn under the roof).");
+            return fb;
         }
 
         private static bool SameLoad(ServiceLoad a, ServiceLoad b) =>
@@ -623,7 +689,10 @@ namespace LoadManager
                     AddProfile(fb, r.Profile, FreeBodyPart.External, $"Entered by hand at {lv.Name}", z, false);
                 else
                 {
-                    AddProfile(fb, r.FromLevelProfile, FreeBodyPart.External, $"{lv.Name} {(i == tops.Count - 1 && lv.Id == b.RoofLevel()?.Id ? "roof" : "floor")}", z, false);
+                    // the roof is a member (owner 2026-11-11): what it puts on the wall is its half of a pair (bearing, and in the
+                    // wind the ties); a floor is applied to it
+                    if (lv.Id == RoofMember(b)) AddProfile(fb, r.FromLevelProfile, FreeBodyPart.Internal, "The roof on it", z, false, lv.Id);
+                    else AddProfile(fb, r.FromLevelProfile, FreeBodyPart.External, $"{lv.Name} floor", z, false);
                     // the walls standing on its top, each its own (the wall's own story above is part of this free body)
                     if (i == tops.Count - 1 && r.Above.Count > 0)
                     {
@@ -720,11 +789,14 @@ namespace LoadManager
             var fb = New(m.Id, "beam", m.Start, m.End, z, z);
             if (!path.Beams.TryGetValue(m.Id, out var r)) { fb.Notes.Add("The load path does not reach this beam."); return fb; }
             var lv = b.Level(m.LevelId);
-            string level = $"{lv?.Name} {(lv?.Id == b.RoofLevel()?.Id ? "roof" : "floor")}";
-            // its floor or roof share step by step along it, as its reactions take it (each load on its own)
-            if (r.FromLevelProfile != null && !r.FromLevelProfile.IsEmpty) AddProfile(fb, r.FromLevelProfile, FreeBodyPart.External, level, z, false);
+            // its floor or roof share step by step along it, as its reactions take it (each load on its own); the roof is a
+            // member (owner 2026-11-11), its share the roof's half of a pair
+            string roof = lv?.Id == RoofMember(b) ? lv.Id : null;
+            string level = roof != null ? "The roof on it" : $"{lv?.Name} floor";
+            var part = roof != null ? FreeBodyPart.Internal : FreeBodyPart.External;
+            if (r.FromLevelProfile != null && !r.FromLevelProfile.IsEmpty) AddProfile(fb, r.FromLevelProfile, part, level, z, false, roof);
             else if (!r.FromLevel.IsEmpty)
-                fb.Forces.Add(new FreeBodyForce { Part = FreeBodyPart.External, What = level, Member = fb.Id, Z = z, A = 0, B = r.Span, Load = ServiceLoad.Of(r.FromLevel) });
+                fb.Forces.Add(new FreeBodyForce { Part = part, What = level, Member = fb.Id, Other = roof, Z = z, A = 0, B = r.Span, Load = ServiceLoad.Of(r.FromLevel) });
             foreach (var p in r.Partials)
                 fb.Forces.Add(new FreeBodyForce { Part = FreeBodyPart.Internal, What = $"{p.From} standing on it, with its weight", Member = fb.Id, Other = p.From, Z = z, A = p.A, B = p.B, Load = ServiceLoad.Of(p.Load) });
             foreach (var p in r.Points)

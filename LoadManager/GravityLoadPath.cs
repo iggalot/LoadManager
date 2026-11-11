@@ -190,6 +190,29 @@ namespace LoadManager
             (Ok ? "" : $": {Math.Abs(Off):0.#%} of it {(Off > 0 ? "is on no wall or beam" : "is counted twice")}");
     }
 
+    /// <summary>
+    /// One plate's area loads as applied, kind by kind, and where each acts (its first moments): the roof's own free body
+    /// takes them as E (owner 2026-11-11: the roof is a member). The wind is the uplift pass's (+ down).
+    /// </summary>
+    public sealed class PlateLoad
+    {
+        public string LevelId { get; set; }
+        public string Diaphragm { get; set; }
+        public string Framing { get; set; }
+        public double Area { get; set; }
+        /// <summary>Its loads (lb), and Σ load × x, Σ load × y (lb·ft) by kind.</summary>
+        public PointLoad Total { get; set; } = new PointLoad();
+        public PointLoad MomentX { get; set; } = new PointLoad();
+        public PointLoad MomentY { get; set; } = new PointLoad();
+
+        /// <summary>Where one kind's resultant acts (null: none of it).</summary>
+        public Point2? At(LoadType t)
+        {
+            double f = Total.Of(t);
+            return Math.Abs(f) < 1e-9 ? (Point2?)null : new Point2(MomentX.Of(t) / f, MomentY.Of(t) / f);
+        }
+    }
+
     /// <summary>A beam end or a column landing on a column at a level.</summary>
     public sealed class ColumnLanding
     {
@@ -254,6 +277,8 @@ namespace LoadManager
             public List<string> Notes { get; } = new List<string>();
             /// <summary>Each level's floors and roof, plate by plate: every square foot's load on a wall or beam, once.</summary>
             public List<AreaCheck> AreaChecks { get; } = new List<AreaCheck>();
+            /// <summary>The same plates' loads as applied and where each kind acts (the roof's free body).</summary>
+            public List<PlateLoad> PlateLoads { get; } = new List<PlateLoad>();
             /// <summary>
             /// The building model's errors (<see cref="ModelChecks"/>): when there are any, nothing is calculated (owner: no loads
             /// without a valid model; a beam that cannot stand is not left out, the whole model is refused).
@@ -423,13 +448,15 @@ namespace LoadManager
                 // every bearing line's share of the floor or roof, beams and walls (used in (b) and (c))
                 // each framing area its use's loads (a balcony, a corridor), else the level's; a zone over it still wins (owner 2026-11-10)
                 AreaLoad UseOf(FramingArea fa) => s.UseOf(fa)?.Load;
-                var shares = Tributaries(lines.Where(l => l.Dir != WallDirection.NotOrthogonal).ToList(), plates, area, UseOf, zones, Most, Carries, out var accounts);
+                var shares = Tributaries(lines.Where(l => l.Dir != WallDirection.NotOrthogonal).ToList(), plates, area, UseOf, zones, Most, Carries, out var accounts, out var plateLoads);
                 foreach (var ac in accounts)
                 {
                     ac.LevelId = lv.Id;
                     if (!ac.Ok) result.Notes.Add($"{lv.Name}: {ac}. Draw the wall or beam that carries it.");
                 }
                 result.AreaChecks.AddRange(accounts);
+                foreach (var pl in plateLoads) pl.LevelId = lv.Id;
+                result.PlateLoads.AddRange(plateLoads);
                 var fixedPoints = new Dictionary<string, List<ConcentratedLoad>>();
                 foreach (var m in order)
                 {
@@ -822,12 +849,12 @@ namespace LoadManager
         /// </remarks>
         private static Dictionary<Line, (double lo, double hi, double edge, LineLoad load, List<string> zones, double span, LoadProfile profile)> Tributaries(
             List<Line> lines, List<Plate> plates, AreaLoad area, Func<FramingArea, AreaLoad> useOf, List<LoadZone> zones, Func<LineLoad, LineLoad, LineLoad> pick, Func<Line, Line, bool> carries,
-            out List<AreaCheck> accounts)
+            out List<AreaCheck> accounts, out List<PlateLoad> plateLoads)
         {
             var per = lines.ToDictionary(l => l, l => new List<(Plate p, double lo, double hi, double edge, LineLoad load, List<string> zones, double span, LoadProfile profile, LoadProfile widths)>());
             var taken = new Dictionary<(Line, Plate), List<(double fa, double ga, double ov, PointLoad total)>>();
             var takenZones = new Dictionary<(Line, Plate), List<string>>();
-            var applied = new Dictionary<Plate, (double area, PointLoad load)>();
+            var applied = new Dictionary<Plate, (double area, PointLoad load, PointLoad mx, PointLoad my)>();
             // each framing area of a plate loaded by its use (a part of the span, as a zone is), the rest by the level's
             foreach (var p in plates)
             {
@@ -849,10 +876,16 @@ namespace LoadManager
                 }
             // the account, plate by plate: what its lines carry from it against its area loads over its area
             accounts = new List<AreaCheck>();
+            plateLoads = new List<PlateLoad>();
             foreach (var p in plates)
             {
                 var carried = per.Values.SelectMany(v => v).Where(t => t.p == p).Aggregate(new PointLoad(), (sum, t) => sum + t.profile.Total());
-                var (sq, load) = applied[p];
+                var (sq, load, mx, my) = applied[p];
+                plateLoads.Add(new PlateLoad
+                {
+                    Diaphragm = p.Diaphragm, Area = sq, Total = load, MomentX = mx, MomentY = my,
+                    Framing = (p.IsRoof ? "rafters " : "joists ") + (p.Span == SpanDirection.WestEast ? "W-E" : "S-N"),
+                });
                 double Share(double a, double c) => Math.Abs(a) < 1e-6 ? (Math.Abs(c) < 1e-3 ? 0 : -1) : (a - c) / a;
                 var shares = new[] { Share(load.Dead, carried.Dead), Share(load.Live, carried.Live), Share(load.RoofLive, carried.RoofLive), Share(load.Snow, carried.Snow) };
                 accounts.Add(new AreaCheck
@@ -1065,15 +1098,16 @@ namespace LoadManager
         /// joist bear on it), over its part beside the piece, a piece past its end on its last foot (owner 2026-11-11: no area
         /// load is dropped). Returns the plate's area (sq ft) and its area loads over it: the account's other side.
         /// </summary>
-        private static (double area, PointLoad load) Leftovers(Plate p, List<Line> all, List<(Line m, double c, double h, double a, double b)> strips,
+        private static (double area, PointLoad load, PointLoad mx, PointLoad my) Leftovers(Plate p, List<Line> all, List<(Line m, double c, double h, double a, double b)> strips,
             Dictionary<(Line, Plate), List<(double fa, double ga, double ov, PointLoad total)>> taken, Dictionary<(Line, Plate), List<string>> takenZones,
             AreaLoad area, List<(Rect2 r, AreaLoad q)> parts, List<LoadZone> zones)
         {
             bool alongX = p.Span == SpanDirection.WestEast;
             var cells = p.Region.Cells().ToList();
             var sum = new PointLoad();
+            PointLoad mx = new PointLoad(), my = new PointLoad();
             double sq = 0;
-            if (cells.Count == 0) return (0, sum);
+            if (cells.Count == 0) return (0, sum, mx, my);
             var across = all.Where(o => Across(o, p)).Select(o => alongX ? (c: o.Start.X, a: Math.Min(o.Start.Y, o.End.Y), b: Math.Max(o.Start.Y, o.End.Y))
                                                                          : (c: o.Start.Y, a: Math.Min(o.Start.X, o.End.X), b: Math.Max(o.Start.X, o.End.X))).ToList();
             var targets = strips.Where(t => t.b - t.a > Tol).ToList();
@@ -1103,7 +1137,20 @@ namespace LoadManager
                     foreach (var m in merged)
                     {
                         sq += (m.b - m.a) * ds;
-                        sum += Strip(alongX, s, m.a, m.b, area, parts, zones, new List<string>()).Over(ds);
+                        // its loads as applied, in pieces of a foot at most, each where it is (the roof's free body: the roof's
+                        // wind too in the uplift pass)
+                        int np = Math.Max(1, (int)Math.Ceiling((m.b - m.a) / 1.0));
+                        for (int j = 0; j < np; j++)
+                        {
+                            double f = m.a + (m.b - m.a) * j / np, g = m.a + (m.b - m.a) * (j + 1) / np;
+                            var q = Strip(alongX, s, f, g, area, parts, zones, new List<string>());
+                            if (p.Wind != null) q.Wind += WindAcross(p.Wind, alongX, s, f, g);
+                            var piece = q.Over(ds);
+                            double px = alongX ? (f + g) / 2 : s, py = alongX ? s : (f + g) / 2;
+                            sum += piece;
+                            mx += piece.Times(px);
+                            my += piece.Times(py);
+                        }
                         if (across.Any(l => l.a - Tol <= s && s <= l.b + Tol && l.c >= m.a - Tol && l.c <= m.b + Tol)) continue;
                         if (targets.Count == 0) continue; // nothing to take it: the account says so
                         var to = targets.OrderBy(t => Gap(t, s, m.a, m.b)).First();
@@ -1121,7 +1168,7 @@ namespace LoadManager
                     }
                 }
             }
-            return (sq, sum);
+            return (sq, sum, mx, my);
         }
 
         /// <summary>
