@@ -358,6 +358,7 @@ namespace LoadManager.Tests
             b.AddDiaphragm(rf, new Rect2(0, 0, 30, 20));
             var w1 = b.AddWall(b.Ground, l2, 0, 0, 0, 20);
             b.AddWall(b.Ground, l2, 0, 0, 30, 0);                      // Level 2's joists S-N bear on the S and N walls
+            b.AddWall(b.Ground, l2, 30, 0, 30, 20);                    // under the upper E wall, along the joists (owner 2026-11-12: a bearing wall along them needs support)
             b.AddWall(b.Ground, l2, 0, 20, 30, 20);
             b.AddWall(l2, rf, 0, 0, 0, 20);
             b.AddWall(l2, rf, 30, 0, 30, 20);
@@ -392,6 +393,8 @@ namespace LoadManager.Tests
             var sa = b.AddWall(b.Ground, l2, 0, 0, 15, 0);
             var sb = b.AddWall(b.Ground, l2, 15, 0, 30, 0);
             b.AddWall(b.Ground, l2, 0, 20, 30, 20);                    // Level 2's joists S-N: their N ends
+            b.AddWall(b.Ground, l2, 0, 0, 0, 20);                      // under the upper W and E walls, along the joists (owner 2026-11-12)
+            b.AddWall(b.Ground, l2, 30, 0, 30, 20);
             b.AddWall(l2, rf, 0, 0, 30, 0);
             b.AddWall(l2, rf, 0, 20, 30, 20);
             b.AddWall(l2, rf, 0, 0, 0, 20);
