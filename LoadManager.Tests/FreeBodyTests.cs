@@ -40,11 +40,10 @@ namespace LoadManager.Tests
             var ext = fb.Of(FreeBodyPart.External).ToList();
             Assert.AreEqual(1, ext.Count, "the floor; the roof is a member (owner 2026-11-11)");
             Assert.AreEqual(72, ext.Single(f => f.Z == 10).Load.Dead, Tol);
-            var roof = fb.Of(FreeBodyPart.Internal).Single();
-            Assert.AreEqual(FreeBody.RoofMember(b), roof.Other, "the roof bears on it: a pair with the roof's free body");
-            Assert.IsFalse(roof.Up);
-            Assert.AreEqual(19, roof.Z, Tol);
-            Assert.AreEqual(150, roof.Load.Dead, Tol);
+            var roof = fb.Of(FreeBodyPart.Internal).ToList();
+            Assert.IsTrue(roof.Count > 0 && roof.All(f => f.Other == FreeBody.RoofMember(b) && !f.Up && System.Math.Abs(f.Z - 19) < Tol),
+                "the roof bears on it, at its rafters: pairs with the roof's free body");
+            Assert.AreEqual(4500, fb.Total(FreeBodyPart.Internal, null), Tol, "150 plf × 30 ft");
             Assert.AreEqual(5700, fb.Total(FreeBodyPart.Weight, null), Tol);
             var sup = fb.Of(FreeBodyPart.Support).Single();
             Assert.AreEqual(0, sup.Z, Tol);
@@ -195,6 +194,63 @@ namespace LoadManager.Tests
             p0.A += 3; p0.B += 3;
             Assert.AreEqual(0, moved.Imbalance(d), Tol, "ΣFz does not see it");
             StringAssert.StartsWith(moved.OutOfBalance(d) ?? "", "ΣM", "ΣM does");
+        }
+
+        /// <summary>
+        /// The roof's share at each rafter (owner 2026-11-11): a flat roof 30 × 20 ft framed S-N, rafters at 24": at x = 0, 2,
+        /// …, 30 on the S and N walls. D 15 psf. A rafter inside the wall takes 2 ft of its line: the S wall's line × 2. The points
+        /// add up to the line, kind by kind, gravity and the wind (−30 psf); the W and E walls, along the rafters, keep a line.
+        /// The roof, each wall and the whole balance (ΣFz, ΣM) in every combination.
+        /// </summary>
+        [TestMethod]
+        public void TheRoof_APointAtEachRafter_AddingUpToTheLine()
+        {
+            var b = Building.New("One");
+            b.Roof.Shape = RoofShape.Flat;
+            b.Roof.Overhang = 0;
+            b.Defaults.RafterSpacing = 24;
+            var rf = b.AddLevel("Roof", 10);
+            var d = b.AddDiaphragm(rf, new Rect2(0, 0, 30, 20));
+            FramingAreas.Place(b, d, new Rect2(0, 0, 30, 20), SpanDirection.SouthNorth);
+            var sw = b.AddWall(b.Ground, rf, 0, 0, 30, 0);
+            b.AddWall(b.Ground, rf, 0, 20, 30, 20);
+            var ww = b.AddWall(b.Ground, rf, 0, 0, 0, 20);
+            b.AddWall(b.Ground, rf, 30, 0, 30, 20);
+            LoadSection.SetLevel(b, rf.Id, new AreaLoad { Dead = 15, RoofLive = 20 });
+            LoadSection.SetWallDead(b, 10);
+            var s = LoadSection.Read(b);
+            var path = GravityLoadPath.Run(b, s);
+            string roof = FreeBody.RoofMember(b);
+            var line = path[GravityLoadPath.Key(sw.Id, rf.Id)].FromLevelProfile;
+
+            var wall = FreeBody.Of(b, s, path, sw.Id);
+            var points = wall.Of(FreeBodyPart.Internal).Where(f => f.Other == roof && !f.IsLine).ToList();
+            Assert.AreEqual(16, points.Count, "a rafter every 2 ft, 0 to 30");
+            CollectionAssert.AreEqual(Enumerable.Range(0, 16).Select(k => 2.0 * k).ToList(), points.Select(f => System.Math.Round(f.A, 6)).ToList());
+            var mid = points.Single(f => System.Math.Abs(f.A - 14) < 1e-6);
+            Assert.AreEqual(2 * line.At(14).Dead, mid.Load.Dead, Tol, "2 ft of the line");
+            Assert.AreEqual(line.Total().Dead, wall.Of(FreeBodyPart.Internal).Where(f => f.Other == roof).Sum(f => f.Load.Dead * (f.IsLine ? f.B - f.A : 1)), Tol, "the points add up to the line");
+            Assert.AreEqual(line.Total().RoofLive, wall.Of(FreeBodyPart.Internal).Where(f => f.Other == roof).Sum(f => f.Load.RoofLive * (f.IsLine ? f.B - f.A : 1)), Tol);
+            Assert.IsTrue(wall.Combinations(DesignMethod.Asd).All(x => wall.OutOfBalance(x) == null), "the wall, ΣM too: the points where the line's moment is");
+
+            var side = FreeBody.Of(b, s, path, ww.Id);
+            Assert.IsTrue(side.Of(FreeBodyPart.Internal).Where(f => f.Other == roof).All(f => f.IsLine), "along the rafters: a line");
+
+            var rb = FreeBody.Of(b, s, path, roof);
+            Assert.AreEqual(16, rb.Of(FreeBodyPart.Internal).Count(f => f.Other == sw.Id && !f.IsLine), "the roof's halves, at the same rafters");
+            Assert.IsTrue(rb.Combinations(DesignMethod.Asd).All(x => rb.OutOfBalance(x) == null), "the roof");
+
+            var up = WindUplift.Run(b, s, new[] { new RoofWindCase { Name = "uniform", PressureAt = (x, y) => -30 } }, null);
+            var wind = FreeBody.OfBody(b, s, path, new[] { sw.Id }, null, up, "uniform");
+            var ties = wind.Of(FreeBodyPart.Internal).Where(f => f.Other == roof && f.IsWind).ToList();
+            Assert.AreEqual(16, ties.Count(f => !f.IsLine), "a tie at each rafter");
+            var run = up.Runs.Single(r => r.Case.Name == "uniform");
+            double tieLine = run.Path[GravityLoadPath.Key(sw.Id, rf.Id)].FromLevelProfile.Total().Wind;
+            Assert.AreEqual(tieLine, ties.Sum(f => f.Load.Winds["uniform"] * (f.IsLine ? f.B - f.A : 1)), Tol, "the ties add up to the line, in the case");
+            Assert.IsTrue(wind.Combinations(DesignMethod.Asd).All(x => wind.OutOfBalance(x) == null), "the wall in the wind case");
+            var all = FreeBody.OfBody(b, s, path, b.Walls.Select(w => w.Id).Concat(new[] { roof }), null, up, "uniform");
+            Assert.IsFalse(all.Of(FreeBodyPart.Internal).Any(), "the whole: no cut");
+            Assert.IsTrue(all.Combinations(DesignMethod.Asd).All(x => all.OutOfBalance(x) == null), "the whole");
         }
 
         /// <summary>

@@ -169,7 +169,7 @@ namespace LoadManager.App
             view3D.Show(B);
         }
 
-        private string FreeBodyName => fb == null ? "" : fb.Kind == "body" ? $"{fb.Id}" : $"{char.ToUpper(fb.Kind[0])}{fb.Kind.Substring(1)} {fb.Id}";
+        private string FreeBodyName => fb == null ? "" : fb.Kind == "roof" ? "the roof" : fb.Kind == "body" ? $"{fb.Id}" : $"{char.ToUpper(fb.Kind[0])}{fb.Kind.Substring(1)} {fb.Id}";
 
         private void FreeBodyTitle()
         {
@@ -190,6 +190,19 @@ namespace LoadManager.App
             side.Children.Add(Head("Free body"));
             side.Children.Add(Para("Click a wall, beam or column for its free body. For several together (a stack, a level, the whole structure), " +
                                    "Ctrl or Shift + click each first: they turn orange.", true));
+            // the roof is a member too (owner 2026-11-11) but is not picked in the view (it covers the walls): its own button,
+            // with the members picked when there are some
+            if (FreeBody.RoofMember(B) is string roofId)
+            {
+                var roofButton = new Button
+                {
+                    Content = fbPicked.Count == 0 ? "The roof's free body" : $"Add the roof ({fbPicked.Count} + the roof)",
+                    Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left,
+                    ToolTip = "The roof as a member: its loads and wind on it, held at each rafter by the walls and beams under it (ties in the wind)",
+                };
+                roofButton.Click += (s, e) => OpenFreeBody(fbPicked.Concat(new[] { roofId }).ToList());
+                side.Children.Add(roofButton);
+            }
             if (fbPicked.Count == 0) return;
             side.Children.Add(Para($"Picked: {string.Join(", ", fbPicked.OrderBy(x => x))}.", true));
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
@@ -393,6 +406,7 @@ namespace LoadManager.App
             if (m.Length > 0) nrm = new Point2(-(m.End.Y - m.Start.Y) / m.Length, (m.End.X - m.Start.X) / m.Length);
             if (m.Kind == "wall") return (m.Top - Building3DView.SlabThickness, m.Bottom, nrm);
             if (m.Kind == "beam") { double t = m.Top - Building3DView.SlabThickness; return (t, t - Building3DView.BeamDepth, nrm); }
+            if (m.Kind == "roof") return (m.Top, m.Top - Building3DView.SlabThickness, new Point2(0, 0));
             var col = B.Find(m.Id) as BuildingModel.Model.Column;
             return (col != null ? Building3DView.ColumnTop(B, col) : m.Top, m.Bottom, new Point2(1, 0));
         }
@@ -410,6 +424,13 @@ namespace LoadManager.App
             var c = fbCombo;
             Material Solid(Color k) => Mat(k);
             if (AllWalls && fbFraming) foreach (var m in fb.Members) WallFraming3D(g, m);
+            // the roof (a member, owner 2026-11-11): the view draws walls, beams and columns only, so its deck is drawn here, see-through
+            foreach (var m in fb.Members.Where(x => x.Kind == "roof"))
+            {
+                double y0 = Math.Min(m.Start.Y, m.End.Y), y1 = Math.Max(m.Start.Y, m.End.Y), ym = (y0 + y1) / 2;
+                g.Children.Add(Strip(new Point2(Math.Min(m.Start.X, m.End.X), ym), new Point2(Math.Max(m.Start.X, m.End.X), ym), y1 - y0,
+                                     m.Top - Building3DView.SlabThickness, m.Top, Mat(Color.FromArgb(0x50, 0x9C, 0xA3, 0xAF))));
+            }
 
             var shown = fb.Forces.Where(f => !f.Inside || fbShowInside).ToList();
             // the scales: the largest line load 3 ft tall, the largest point load 5 ft long (at least a quarter of the body's height)
@@ -424,7 +445,15 @@ namespace LoadManager.App
                 if (Math.Abs(v) < 1e-6) continue;
                 var m = fb.MemberOf(f.Member);
                 var (top, bottom, nrm) = Frame(m);
-                Point2 At(double along, double side) => new Point2(m.At(along).X + nrm.X * side, m.At(along).Y + nrm.Y * side);
+                // on the roof each force is where it is on plan (its own line, a wall's or a beam's, or a resultant's point)
+                Point2 On(double along)
+                {
+                    if (m.Kind != "roof") return m.At(along);
+                    var ps = f.PlanStart ?? m.Start; var pe = f.PlanEnd ?? ps;
+                    double l = Dist(ps, pe);
+                    return l < 1e-9 ? ps : new Point2(ps.X + (pe.X - ps.X) * along / l, ps.Y + (pe.Y - ps.Y) * along / l);
+                }
+                Point2 At(double along, double side) => new Point2(On(along).X + nrm.X * side, On(along).Y + nrm.Y * side);
                 var ink = Solid(f.Inside ? InsideColor : f.Part == FreeBodyPart.External ? DownColor : f.Part == FreeBodyPart.Support ? ReactionColor
                               : f.Part == FreeBodyPart.Internal ? CutColor : WeightColor);
                 if (f.Part == FreeBodyPart.Weight)

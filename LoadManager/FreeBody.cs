@@ -611,6 +611,86 @@ namespace LoadManager
             }
         }
 
+        /// <summary>
+        /// The roof's share on a wall or beam under it, the half of a pair (owner 2026-11-11): a point at each rafter bearing on
+        /// it where the rafters cross it (<see cref="BuildingModel.Statics.Joists"/>), the line elsewhere (an edge rafter
+        /// along it, a sloped roof's rafters, which are not laid out). Between two rafters next to each other the deck is a simple
+        /// span: each piece of the line goes to the two by the lever rule, so the points add up to the line and put its moment
+        /// in the same place, kind by kind and in every wind case (<see cref="RafterShares"/>).
+        /// </summary>
+        private static void AddRoofShare(FreeBody fb, Building b, Level roof, LoadProfile p, string memberId, Point2 start, Point2 end,
+                                         FreeBodyPart part, string what, double z, bool up, string other, bool onPlan)
+        {
+            var (points, rest) = RafterShares(b, roof, p, memberId, start, end);
+            AddProfile(fb, rest, part, what, z, up, other, onPlan ? start : (Point2?)null, onPlan ? end : (Point2?)null);
+            foreach (var (at, load) in points)
+            {
+                var sl = ServiceLoad.Of(load);
+                if (sl.IsEmpty && Math.Abs(sl.PathWind) < 1e-9) continue;
+                fb.Forces.Add(new FreeBodyForce
+                {
+                    Part = part, What = $"{what}, the rafter at {at:0.##} ft", Member = fb.Id, Other = other, Z = z, A = at, B = at, Load = sl, Up = up,
+                    PlanStart = onPlan ? start : (Point2?)null, PlanEnd = onPlan ? end : (Point2?)null,
+                });
+            }
+        }
+
+        /// <summary>
+        /// A line along a member (ft from <paramref name="start"/>) at the roof's rafters bearing on it: the points (each rafter's
+        /// place and load) and the rest, left a line. The rafters crossing it in runs at about their spacing (a gap of more than
+        /// 1.5 spacings ends a run); a run of two or more takes what is between its first and last; outside them it stays a line.
+        /// </summary>
+        public static (List<(double at, PointLoad load)> points, LoadProfile rest) RafterShares(Building b, Level roof, LoadProfile p, string memberId, Point2 start, Point2 end)
+        {
+            var points = new List<(double at, PointLoad load)>();
+            if (p == null || p.IsEmpty || roof == null) return (points, p ?? new LoadProfile());
+            double dx = end.X - start.X, dy = end.Y - start.Y, len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1e-9) return (points, p);
+            bool memberAlongX = Math.Abs(dx) >= Math.Abs(dy);
+            var at = BuildingModel.Statics.Joists.Of(b, roof)
+                .Where(j => j.AlongX != memberAlongX)
+                .SelectMany(j => j.Supports.Where(x => x.On == memberId))
+                .Select(x => ((x.Where.X - start.X) * dx + (x.Where.Y - start.Y) * dy) / len)
+                .Where(t => t > -1e-6 && t < len + 1e-6).OrderBy(t => t)
+                .Aggregate(new List<double>(), (l, t) => { if (l.Count == 0 || t - l[l.Count - 1] > 1e-6) l.Add(t); return l; });
+            double gapMax = 1.5 * BuildingModel.Statics.Joists.SpacingOf(b, roof) + 1e-6;
+            var runs = new List<List<double>>();
+            foreach (double t in at)
+                if (runs.Count > 0 && t - runs[runs.Count - 1].Last() <= gapMax) runs[runs.Count - 1].Add(t);
+                else runs.Add(new List<double> { t });
+            runs.RemoveAll(r => r.Count < 2);
+            if (runs.Count == 0) return (points, p);
+
+            var loadAt = new Dictionary<double, PointLoad>();
+            foreach (var run in runs)
+                for (int i = 0; i + 1 < run.Count; i++)
+                {
+                    double t0 = run[i], t1 = run[i + 1], g = t1 - t0;
+                    foreach (var st in p.Steps)
+                    {
+                        double a = Math.Max(st.A, t0), c = Math.Min(st.B, t1);
+                        if (c - a <= 1e-9) continue;
+                        var w = st.Load.Over(c - a);
+                        double x = (a + c) / 2;
+                        void To(double t, double k) => loadAt[t] = (loadAt.TryGetValue(t, out var q) ? q : new PointLoad()) + w.Times(k);
+                        To(t0, (t1 - x) / g);
+                        To(t1, (x - t0) / g);
+                    }
+                }
+            points.AddRange(loadAt.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)));
+            // the rest: the line where no run of rafters is
+            var rest = new LoadProfile();
+            double from = Math.Min(0, p.Start);
+            foreach (var run in runs)
+            {
+                if (run[0] - from > 1e-9) rest = rest.Plus(p.Moved(x => x, from, run[0]));
+                from = run[run.Count - 1];
+            }
+            double to = Math.Max(len, p.End);
+            if (to - from > 1e-9) rest = rest.Plus(p.Moved(x => x, from, to));
+            return (points, rest);
+        }
+
         /// <summary>The roof as a member (owner 2026-11-11): the roof level's ID stands for it (null: no roof level).</summary>
         public static string RoofMember(Building b) => b?.RoofLevel()?.Id;
 
@@ -650,11 +730,11 @@ namespace LoadManager
             // what holds it: each wall topped at the roof and each beam at it, its share of the roof along it
             foreach (var r in path.Values.Where(x => x.LevelId == lv.Id))
                 if (b.Find(r.WallId) is Wall w)
-                    AddProfile(fb, r.FromLevelProfile, FreeBodyPart.Internal, $"{w.Id} under it", z, true, w.Id, w.Start, w.End);
+                    AddRoofShare(fb, b, lv, r.FromLevelProfile, w.Id, w.Start, w.End, FreeBodyPart.Internal, $"{w.Id} under it", z, true, w.Id, true);
             foreach (var r in path.Beams.Values.Where(x => x.LevelId == lv.Id))
                 if (b.Find(r.BeamId) is Beam m)
                 {
-                    if (r.FromLevelProfile != null && !r.FromLevelProfile.IsEmpty) AddProfile(fb, r.FromLevelProfile, FreeBodyPart.Internal, $"{m.Id} under it", z, true, m.Id, m.Start, m.End);
+                    if (r.FromLevelProfile != null && !r.FromLevelProfile.IsEmpty) AddRoofShare(fb, b, lv, r.FromLevelProfile, m.Id, m.Start, m.End, FreeBodyPart.Internal, $"{m.Id} under it", z, true, m.Id, true);
                     else if (!r.FromLevel.IsEmpty)
                         fb.Forces.Add(new FreeBodyForce { Part = FreeBodyPart.Internal, What = $"{m.Id} under it", Member = fb.Id, Other = m.Id, Z = z, A = 0, B = r.Span, Load = ServiceLoad.Of(r.FromLevel), Up = true, PlanStart = m.Start, PlanEnd = m.End });
                 }
@@ -691,7 +771,7 @@ namespace LoadManager
                 {
                     // the roof is a member (owner 2026-11-11): what it puts on the wall is its half of a pair (bearing, and in the
                     // wind the ties); a floor is applied to it
-                    if (lv.Id == RoofMember(b)) AddProfile(fb, r.FromLevelProfile, FreeBodyPart.Internal, "The roof on it", z, false, lv.Id);
+                    if (lv.Id == RoofMember(b)) AddRoofShare(fb, b, lv, r.FromLevelProfile, w.Id, w.Start, w.End, FreeBodyPart.Internal, "The roof on it", z, false, lv.Id, false);
                     else AddProfile(fb, r.FromLevelProfile, FreeBodyPart.External, $"{lv.Name} floor", z, false);
                     // the walls standing on its top, each its own (the wall's own story above is part of this free body)
                     if (i == tops.Count - 1 && r.Above.Count > 0)
@@ -794,7 +874,7 @@ namespace LoadManager
             string roof = lv?.Id == RoofMember(b) ? lv.Id : null;
             string level = roof != null ? "The roof on it" : $"{lv?.Name} floor";
             var part = roof != null ? FreeBodyPart.Internal : FreeBodyPart.External;
-            if (r.FromLevelProfile != null && !r.FromLevelProfile.IsEmpty) AddProfile(fb, r.FromLevelProfile, part, level, z, false, roof);
+            if (r.FromLevelProfile != null && !r.FromLevelProfile.IsEmpty) { if (roof != null) AddRoofShare(fb, b, lv, r.FromLevelProfile, m.Id, m.Start, m.End, part, level, z, false, roof, false); else AddProfile(fb, r.FromLevelProfile, part, level, z, false); }
             else if (!r.FromLevel.IsEmpty)
                 fb.Forces.Add(new FreeBodyForce { Part = part, What = level, Member = fb.Id, Other = roof, Z = z, A = 0, B = r.Span, Load = ServiceLoad.Of(r.FromLevel) });
             foreach (var p in r.Partials)

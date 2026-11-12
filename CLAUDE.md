@@ -58,7 +58,10 @@
   **The roof is a member** (owner 2026-11-11, gravity and wind): `FreeBody.RoofMember` (the roof level's id). Its body
   (`OfRoof`) has its loads E (`GravityLoadPath.PlateLoads`, kind by kind at their resultants) and each wall's and beam's
   share I, up, placed on plan (`PlanStart`, `PlanEnd`); a top wall or beam has the same I, down, `Other` the roof (never E).
-  In a wind case those pairs carry the roof's wind too: the ties ("(the ties)"). The 3D view cannot pick the roof yet.
+  In a wind case those pairs carry the roof's wind too: the ties ("(the ties)"). Where rafters cross a wall or beam, its
+  share is a point at each rafter (`RafterShares`: the lever rule between neighbours, so the points add up to the line and
+  keep its moment, every kind and wind case); elsewhere a line. The 3D view does not pick the roof: the side panel's
+  **The roof's free body** (or **Add the roof**) opens it, its deck drawn see-through, its forces where they are on plan.
   Upper beam ends and column bases carrying hold-downs: the net force on each support at worst (`UpperUplift`, step 5;
   SWC sizes their connection for the hold-downs alone: conservative, the owner's choice for now). Every diaphragm too
   (step 6): its own wind (`Lateral.Diaphragms`), the walls' shears under it and from above as pairs (`ShearPairs`, in
