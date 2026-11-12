@@ -25,6 +25,13 @@ namespace LoadManager
         /// <summary>The pressure (psf) at a plan point (ft, the model's x east and y north): + down, − up.</summary>
         public Func<double, double, double> PressureAt { get; set; }
 
+        /// <summary>
+        /// Where the pressure can change: every zone's outline and the building's rectangle (the eaves start there), as plan
+        /// segments (ft). Between them the pressure is one value, so a member cut where it crosses them takes it exactly, piece by
+        /// piece. Cases with the same zones share one list. Null: one pressure everywhere (a test's field).
+        /// </summary>
+        public IReadOnlyList<(Point2 A, Point2 B)> Borders { get; set; }
+
         public override string ToString() => Name;
     }
 
@@ -61,6 +68,7 @@ namespace LoadManager
             // cases with the same zone outlines (the ±GCpi pair, the two torsions, ...) share one locator, so which zone a point
             // is in is found once for all of them; each case keeps its own pressures
             var locators = new Dictionary<string, Locator>();
+            var borders = new Dictionary<string, IReadOnlyList<(Point2, Point2)>>();
             foreach (var c in cases ?? Enumerable.Empty<ASCE7WindLoadCalculator.WindCase>())
             {
                 var zones = c.Zones.Where(z => z.Kind == SurfaceKind.Roof && z.Outline != null && z.Outline.Count >= 3)
@@ -87,6 +95,7 @@ namespace LoadManager
                         : $"{edition ?? "ASCE 7"} {chapter}, the wind calculator's case \"{c.Name}\": its own roof zones and internal pressure ({(c.InternalSign > 0 ? "+" : c.InternalSign < 0 ? "−" : "")}GCpi); " +
                           $"windward eave soffit {Math.Max(c.SoffitPsfAlongLength, c.SoffitPsfAlongWidth):0.0} psf up ({(c.Procedure == LateralProcedure.Envelope ? "28.3.3" : "27.3.3")})",
                     PressureAt = zones.Count == 0 ? (Func<double, double, double>)((x, y) => 0) : Field(box, zones, soffit, locators[layout]),
+                    Borders = zones.Count == 0 ? null : BordersOf(box, zones, borders, layout),
                 });
             }
             return list;
@@ -143,7 +152,23 @@ namespace LoadManager
                 Source = $"{cc.Edition?.Name ?? "ASCE 7"} Ch. 30 Part 1 roof zones 1 to 3 (C&C) at an effective wind area of {area:0} sq ft (26.2), " +
                          $"with internal pressure ±GCpi {cc.GetGCpi():0.00} and the {WindLoadCalculator_CC.MinimumNetPressure:0} psf minimum (30.2.2); eaves at the overhang coefficients",
                 PressureAt = Field(box, zones, null),
+                Borders = BordersOf(box, zones, null, null),
             };
+        }
+
+        /// <summary>The zones' outlines and the building's rectangle as segments, once for each layout.</summary>
+        private static IReadOnlyList<(Point2, Point2)> BordersOf(Rect2 box, List<Zone> zones, Dictionary<string, IReadOnlyList<(Point2, Point2)>> shared, string layout)
+        {
+            if (shared != null && layout != null && shared.TryGetValue(layout, out var known)) return known;
+            var list = new List<(Point2, Point2)>
+            {
+                (new Point2(box.X0, box.Y0), new Point2(box.X1, box.Y0)), (new Point2(box.X1, box.Y0), new Point2(box.X1, box.Y1)),
+                (new Point2(box.X1, box.Y1), new Point2(box.X0, box.Y1)), (new Point2(box.X0, box.Y1), new Point2(box.X0, box.Y0)),
+            };
+            foreach (var z in zones)
+                for (int i = 0, j = z.Outline.Count - 1; i < z.Outline.Count; j = i++) list.Add((z.Outline[j], z.Outline[i]));
+            if (shared != null && layout != null) shared[layout] = list;
+            return list;
         }
 
         /// <summary>The zones on the model's plan: each outline moved (and turned, mirrored) there, with its net and eave-top pressures.</summary>

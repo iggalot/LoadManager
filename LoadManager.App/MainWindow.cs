@@ -101,6 +101,7 @@ namespace LoadManager.App
             Item(loads, "Draw a load _zone", "R", () => StartZone(), "Drag a rectangle on the plan: an area with its own loads on this level");
             loads.Items.Add(new Separator());
             Item(loads, "_Wind uplift…", null, ShowUplift, "The roof wind against the dead load, 0.6D + 0.6W: the ties at the roof and down the load path");
+            Item(loads, "_Joists and rafters…", null, ShowJoists, "Each framing area's joists or a flat roof's rafters checked for their loads: every combination, wind case and load pattern, the governing case's shear, moment and deflection drawn");
             Item(loads, "Foundation loads (service)…", null, () => new Wpf.FoundationLoadsWindow(B) { Owner = this }.Show(), "What reaches the foundation, by kind of load, unfactored");
             Item(loads, "Foundation loads (_combined)…", null, () => ShowCombined(null), "Every combination with its load factors, each wall and point, and the envelope");
             var view = Item(menu, "_View", null, null);

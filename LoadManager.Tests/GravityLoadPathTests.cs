@@ -1,4 +1,6 @@
+using System;
 using System.Linq;
+using NDS_WoodLibrary.NDS2018;
 using BuildingModel.Geometry;
 using BuildingModel.Model;
 using BuildingModel.Serialization;
@@ -135,7 +137,11 @@ namespace LoadManager.Tests
             Assert.AreEqual(6 * D2 + 10 * Dr + 90, r[GravityLoadPath.Key(s.Id, l2.Id)].Load.Dead, Tol);
         }
 
-        /// <summary>Gable, ridge W-E, 2 ft eaves: rafters span S-N; the south wall takes the 2 ft eave and half of 20 ft = 12 ft.</summary>
+        /// <summary>
+        /// Gable, ridge W-E, 2 ft eaves: rafters span S-N; the south wall takes the 2 ft eave and half of 20 ft = 12 ft. The dead
+        /// load is on the slope (owner 2026-11-12): 15 psf / cos 20° on plan, and the rafters' own weight (now laid out, 2x10 at
+        /// 24") the same way.
+        /// </summary>
         [TestMethod]
         public void GableRoof_RaftersAcrossTheRidge_WithTheEaves()
         {
@@ -145,15 +151,17 @@ namespace LoadManager.Tests
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15 });
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
             var rs = r[GravityLoadPath.Key(s.Id, l2.Id)];
+            double k = 1 / Math.Cos(20 * Math.PI / 180), Dr = 15 * k + F(b, l2);
+            Assert.AreEqual(SpeciesInfo.WeightPlf(Species.DouglasFirLarch, "2x10") / 2 * k, F(b, l2), 1e-9, "the rafters on the slope");
             Assert.AreEqual(12, rs.TributaryMax, Tol);
-            Assert.AreEqual(180, rs.Load.Dead, Tol);
+            Assert.AreEqual(12 * Dr, rs.Load.Dead, Tol);
             Assert.AreEqual(0, rs.Notes.Count);                        // the eave is no surprise
             // the W wall along the rafters: its edge rafter (1 ft) and the 2 ft rake eave beside it, 3 ft × 15 = 45 plf; the rake
             // corners past its ends (2 × 2 ft each side) on its last foot: 4 sq ft more a foot there, 7 ft × 15 = 105; in all
             // 15 × (3 × 20 + 2 × 4) = 1020 lb, none dropped (owner 2026-11-11)
             var rw = r[GravityLoadPath.Key(w.Id, l2.Id)];
-            Assert.AreEqual(105, rw.Load.Dead, 1e-6);
-            Assert.AreEqual(1020, rw.FromLevelProfile.Total().Dead, 1e-6);
+            Assert.AreEqual(7 * Dr, rw.Load.Dead, 1e-6);
+            Assert.AreEqual(68 * Dr, rw.FromLevelProfile.Total().Dead, 1e-6);
             Assert.IsTrue(r.AreaChecks.All(x => x.Ok), string.Join("; ", r.AreaChecks));
         }
 

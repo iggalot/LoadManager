@@ -212,6 +212,23 @@ namespace LoadManager.App
 
         private void ShowUplift() => new Wpf.WindUpliftWindow(B, uplift, windWhy) { Owner = this }.Show();
 
+        /// <summary>
+        /// The joists and rafters on this load path and roof wind (WoodFraming's <see cref="WoodFraming.JoistCheck"/>, the hub's
+        /// own check): each area, its worst member drawn and checked (owner 2026-11-12: the diagrams where the loads are).
+        /// </summary>
+        private void ShowJoists()
+        {
+            if (string.IsNullOrEmpty(path)) { Say("Open a project first (File > Open project)."); return; }
+            string none = loadPath == null || !loadPath.Calculated
+                ? "Not checked: the load path is not calculated (the model has errors: see the red bar)." : null;
+            var areas = none == null ? WoodFraming.JoistCheck.Run(B, LoadSection.Read(B), loadPath, windCases, cladding) : new List<WoodFraming.JoistAreaResult>();
+            new Window
+            {
+                Title = "Joists and rafters", Width = 1250, Height = 860, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Content = WoodFraming.Wpf.JoistCheckView.Build(areas, none),
+            }.Show();
+        }
+
         private void ShowCombined(string wallId) => new Wpf.FoundationAnalysisWindow(foundation, wallId) { Owner = this }.Show();
 
         // ------------------------------------------------------------------ the side panel

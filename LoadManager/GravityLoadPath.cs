@@ -403,8 +403,10 @@ namespace LoadManager
             {
                 // the framing's own weight on top of the dead load entered, everywhere on the level (owner 2026-11-12: FramingWeight)
                 double framing = FramingWeight.PsfOn(b, lv);
-                AreaLoad Framed(AreaLoad q) => q == null || framing <= 0 ? q
-                    : new AreaLoad { Dead = q.Dead + framing, Live = q.Live, RoofLive = q.RoofLive, Snow = q.Snow, Wind = q.Wind };
+                // a sloped roof's dead load is on its slope: 1 / cos θ of it on plan (owner 2026-11-12); Lr and S are on plan already
+                double slope = FramingWeight.SlopeFactor(b, lv);
+                AreaLoad Framed(AreaLoad q) => q == null || (framing <= 0 && slope == 1) ? q
+                    : new AreaLoad { Dead = q.Dead * slope + framing, Live = q.Live, RoofLive = q.RoofLive, Snow = q.Snow, Wind = q.Wind };
                 var area = Framed(s.Level(lv.Id) ?? new AreaLoad());
                 var zones = s.ZonesOn(lv.Id).Select(z => framing <= 0 ? z : new LoadZone { LevelId = z.LevelId, Name = z.Name, X0 = z.X0, Y0 = z.Y0, X1 = z.X1, Y1 = z.Y1, Load = Framed(z.Load ?? new AreaLoad()) }).ToList();
                 var plates = Plates(b, lv, roof, wind);

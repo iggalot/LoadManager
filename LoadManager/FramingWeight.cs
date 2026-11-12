@@ -18,12 +18,12 @@ namespace LoadManager
         public static Species SpeciesOf(Building b) =>
             Enum.TryParse(b?.Defaults?.StudSpecies, out Species sp) ? sp : Species.DouglasFirLarch;
 
-        /// <summary>The joists' or rafters' nominal size on a level (null: none laid out there: the ground, a sloped roof).</summary>
+        /// <summary>The joists' or rafters' nominal size on a level (null: none laid out there: the ground, a hip roof).</summary>
         public static string SizeOn(Building b, Level lv)
         {
             if (b == null || lv == null || lv.Elevation <= 0) return null;
             bool roof = Joists.IsRoof(b, lv);
-            if (roof && b.Roof != null && b.Roof.IsSloped) return null;
+            if (roof && Joists.NotLaidOut(b, lv) != null) return null;
             return roof ? b.Defaults?.RafterSize : b.Defaults?.FloorJoistSize;
         }
 
@@ -40,7 +40,18 @@ namespace LoadManager
         public static double PsfOn(Building b, Level lv)
         {
             double plf = PlfOn(b, lv);
-            return plf > 0 ? plf / Joists.SpacingOf(b, lv) : 0;
+            return plf > 0 ? plf / Joists.SpacingOf(b, lv) * SlopeFactor(b, lv) : 0;
+        }
+
+        /// <summary>
+        /// A sloped roof's dead load on plan for each psf on its slope: 1 / cos θ (owner 2026-11-12: the dead load acts on the
+        /// roof's surface, the roof live load and snow on its horizontal projection, ASCE 7 4.8 and 7.1); 1 elsewhere.
+        /// </summary>
+        public static double SlopeFactor(Building b, Level lv)
+        {
+            var r = b?.Roof;
+            if (r == null || !r.IsSloped || !Joists.IsRoof(b, lv) || !(r.Pitch > 0 && r.Pitch < 90)) return 1;
+            return 1 / Math.Cos(r.Pitch * Math.PI / 180);
         }
     }
 }
