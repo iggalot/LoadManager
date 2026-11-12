@@ -36,7 +36,7 @@ namespace LoadManager.Tests
         /// <summary>
         /// The one story with the interior wall from x 0 to 15 only (D 15, walls 10 psf, 10 ft): the S wall's strip is 6 ft under
         /// the interior wall (90 plf) and 10 ft past it (150 plf). At the foundation its own weight 100 plf is added all along:
-        /// 190 then 250; total 190 × 15 + 250 × 15 = 6,600 lb.
+        /// 190 then 250; total 190 × 15 + 250 × 15 = 6,600 lb. The rafters' own weight is added to the 15 (D = 15 + F; owner 2026-11-12).
         /// </summary>
         [TestMethod]
         public void Wall_ProfileFollowsTheTributary_ToTheFoundation()
@@ -51,22 +51,24 @@ namespace LoadManager.Tests
             b.AddWall(b.Ground, l2, 0, 12, 15, 12);
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15 });
             LoadSection.SetWallDead(b, 10);
+            double D = 15 + FramingWeight.PsfOn(b, l2);
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
             var p = r[GravityLoadPath.Key(s.Id, l2.Id)].Profile;
-            Assert.AreEqual(90, p.At(7).Dead, Tol);
-            Assert.AreEqual(150, p.At(22).Dead, Tol);
+            Assert.AreEqual(6 * D, p.At(7).Dead, Tol);
+            Assert.AreEqual(10 * D, p.At(22).Dead, Tol);
             Assert.AreEqual(2, p.Steps.Count);
             Assert.AreEqual(15, p.Steps[0].B, 0.26);       // sampled every 0.25 ft
             var f = r.Foundation.Single(x => x.Id == s.Id);
-            Assert.AreEqual(190, f.Profile.At(7).Dead, Tol);
-            Assert.AreEqual(250, f.Profile.At(22).Dead, Tol);
+            Assert.AreEqual(6 * D + 100, f.Profile.At(7).Dead, Tol);
+            Assert.AreEqual(10 * D + 100, f.Profile.At(22).Dead, Tol);
             Assert.AreEqual(f.Line.Dead, f.Profile.Most().Dead, Tol);   // the largest is the line load
-            Assert.AreEqual(6600, f.Profile.Total().Dead, 0.26 * 60);
+            Assert.AreEqual((6 * D + 100) * 15 + (10 * D + 100) * 15, f.Profile.Total().Dead, 0.26 * 60);
         }
 
         /// <summary>
         /// A short wall on Level 2 standing on the first story's S wall, from x 20 to 30, carrying the roof (D 15) 10 ft deep: 150 plf
-        /// and its own 10 × 9 = 90. On the S wall below that adds 240 plf from x 20 to 30 only (nothing from 0 to 20).
+        /// and its own 10 × 9 = 90. On the S wall below that adds 240 plf from x 20 to 30 only (nothing from 0 to 20). The rafters'
+        /// own weight is added to the roof's 15 (owner 2026-11-12).
         /// </summary>
         [TestMethod]
         public void WallAbove_OnlyWhereItStands()
@@ -88,7 +90,7 @@ namespace LoadManager.Tests
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
             var a = r[GravityLoadPath.Key(s1.Id, l2.Id)];
             Assert.AreEqual(0, a.FromAboveProfile.At(10).Dead, Tol);
-            Assert.AreEqual(75 + 90, a.FromAboveProfile.At(25).Dead, Tol);   // the roof 10 ft deep spans S-N: 5 ft on it, 75 plf
+            Assert.AreEqual(5 * (15 + FramingWeight.PsfOn(b, rf)) + 90, a.FromAboveProfile.At(25).Dead, Tol);   // the roof 10 ft deep spans S-N: 5 ft on it, 75 plf and the rafters
             Assert.AreEqual(20, a.FromAboveProfile.Start, Tol);
             Assert.AreEqual(30, a.FromAboveProfile.End, Tol);
             Assert.AreEqual(a.FromAbove.Dead, a.FromAboveProfile.Most().Dead, Tol);

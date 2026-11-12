@@ -1,0 +1,46 @@
+using System;
+using BuildingModel.Model;
+using BuildingModel.Statics;
+using NDS_WoodLibrary.NDS2018;
+
+namespace LoadManager
+{
+    /// <summary>
+    /// The framing's own weight (owner 2026-11-12: the self weight of the members, throughout): a floor's joists and a flat
+    /// roof's rafters, from the model's size and spacing and the framing's species (<see cref="ModelDefaults"/>), spread over the
+    /// floor as a dead load (psf) on top of the dead load entered, which is then the rest: the sheathing, finishes, ceiling.
+    /// The load path adds it on every framed level (<see cref="GravityLoadPath"/>), and the joist check puts each joist's own
+    /// weight on it (WoodFraming's <c>JoistCheck</c>): the same weight.
+    /// </summary>
+    public static class FramingWeight
+    {
+        /// <summary>The framing's species (the model's <see cref="ModelDefaults.StudSpecies"/>; DF-L when not one known).</summary>
+        public static Species SpeciesOf(Building b) =>
+            Enum.TryParse(b?.Defaults?.StudSpecies, out Species sp) ? sp : Species.DouglasFirLarch;
+
+        /// <summary>The joists' or rafters' nominal size on a level (null: none laid out there: the ground, a sloped roof).</summary>
+        public static string SizeOn(Building b, Level lv)
+        {
+            if (b == null || lv == null || lv.Elevation <= 0) return null;
+            bool roof = Joists.IsRoof(b, lv);
+            if (roof && b.Roof != null && b.Roof.IsSloped) return null;
+            return roof ? b.Defaults?.RafterSize : b.Defaults?.FloorJoistSize;
+        }
+
+        /// <summary>One joist's or rafter's own weight on a level (plf; 0 when none or a size not known).</summary>
+        public static double PlfOn(Building b, Level lv)
+        {
+            string size = SizeOn(b, lv);
+            if (string.IsNullOrEmpty(size)) return 0;
+            try { return SpeciesInfo.WeightPlf(SpeciesOf(b), size); }
+            catch (ArgumentException) { return 0; }
+        }
+
+        /// <summary>The level's framing over its floor (psf): a joist's weight over the spacing.</summary>
+        public static double PsfOn(Building b, Level lv)
+        {
+            double plf = PlfOn(b, lv);
+            return plf > 0 ? plf / Joists.SpacingOf(b, lv) : 0;
+        }
+    }
+}

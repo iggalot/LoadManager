@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\ASCE7-Wind-Load-Calculator\ASCE7Wind.Core\ASCE7Wind.Core.csproj" />
     <!-- the wind as the wind calculator finds it for the project (WindCheck), for the headless foundation check -->
     <ProjectReference Include="..\..\ASCE7-Wind-Load-Calculator\ASCE7Wind.ModelAdapter\ASCE7Wind.ModelAdapter.csproj" />
+    <!-- the framing's own weight (the species' density, the dressed sections): FramingWeight -->
+    <ProjectReference Include="..\..\NDS_WoodLibrary\NDS_WoodLibrary.csproj" />
     <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
 

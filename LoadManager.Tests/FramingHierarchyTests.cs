@@ -42,7 +42,7 @@ namespace LoadManager.Tests
         /// the walls would have it: the whole 20 ft on the side away from the opening, and on the opening's side the 3 ft
         /// beside the floor at each end (the rest is the headers'): 0.667 × (20 + 6) = 17.33 sq ft, 173.33 lb. So each trimmer
         /// end (173.33 + 120) / 2 = 146.67 lb. The walls get the whole floor less the opening: (600 − 32) × 10 = 5680 lb,
-        /// none counted twice.
+        /// none counted twice. The joists' own weight is added to the 10 psf (owner 2026-11-12): every dead value × (10 + F) / 10.
         /// </summary>
         [TestMethod]
         public void StairOpening_TrimmersCarryTheirStrip_HeadersFrameIntoThem()
@@ -56,12 +56,13 @@ namespace LoadManager.Tests
             var h2 = b.AddBeam(l2, 10, 14, 14, 14);
             Assert.AreEqual(16, b.Defaults.FloorJoistSpacing, 1e-9);
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 10 });
+            double k = (10 + FramingWeight.PsfOn(b, l2)) / 10;
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
 
             foreach (var h in new[] { h1, h2 })
             {
-                Assert.AreEqual(60, r.Beams[h.Id].StartReaction.Dead, Tol, h.Id);
-                Assert.AreEqual(60, r.Beams[h.Id].EndReaction.Dead, Tol, h.Id);
+                Assert.AreEqual(60 * k, r.Beams[h.Id].StartReaction.Dead, Tol, h.Id);
+                Assert.AreEqual(60 * k, r.Beams[h.Id].EndReaction.Dead, Tol, h.Id);
             }
             Assert.AreEqual(t1.Id, r.Beams[h1.Id].StartOn);
             Assert.AreEqual(t2.Id, r.Beams[h1.Id].EndOn);
@@ -71,10 +72,10 @@ namespace LoadManager.Tests
                 Assert.AreEqual(4.0 / 3, bt.TributaryMax, Tol, "a joist spacing: 8 in. each side");
                 Assert.AreEqual(2.0 / 3, bt.TributaryMin, Tol, "beside the opening: one side only");
                 Assert.AreEqual(2, bt.Points.Count, "the two headers");
-                Assert.AreEqual((520.0 / 3 + 120) / 2, bt.StartReaction.Dead, Tol, t.Id);
-                Assert.AreEqual((520.0 / 3 + 120) / 2, bt.EndReaction.Dead, Tol, t.Id);
+                Assert.AreEqual((520.0 / 3 + 120) / 2 * k, bt.StartReaction.Dead, Tol, t.Id);
+                Assert.AreEqual((520.0 / 3 + 120) / 2 * k, bt.EndReaction.Dead, Tol, t.Id);
             }
-            Assert.AreEqual(5680, OnWalls(r, l2), Tol, "the floor less the opening, each part once");
+            Assert.AreEqual(5680 * k, OnWalls(r, l2), Tol, "the floor less the opening, each part once");
         }
 
         /// <summary>
@@ -91,7 +92,8 @@ namespace LoadManager.Tests
         /// wide from 0 to 3 (40 lb at 1.5), 0.667 ft from 3 to 13 (66.67 lb at 8), 1.333 ft from 13 to 20 (93.33 lb at
         /// 16.5): ΣM = 60 + 533.33 + 1540 = 2133.33 lb·ft, so 106.67 at its end and 93.33 at its start.</item>
         /// </list>
-        /// Start 523.96 + 150 + 93.33 = 767.29 lb; end 224.56 + 450 + 106.67 = 781.22 lb.
+        /// Start 523.96 + 150 + 93.33 = 767.29 lb; end 224.56 + 450 + 106.67 = 781.22 lb. The joists' own weight is added to the
+        /// floor's 10 psf (owner 2026-11-12): the floor's shares × k = (10 + F) / 10; the wall's 600 lb stays.
         /// </summary>
         [TestMethod]
         public void Girder_ReactionsFromItsFreeBody_EachLoadAtItsPlace()
@@ -104,9 +106,10 @@ namespace LoadManager.Tests
             var s = new LoadSection { WallDead = 10 };
             s.Levels = new System.Collections.Generic.Dictionary<string, AreaLoad> { [l2.Id] = new AreaLoad { Dead = 10 } };
             var r = GravityLoadPath.Run(b, s);
+            double k = (10 + FramingWeight.PsfOn(b, l2)) / 10;
 
             // by hand to 0.1 lb (the strip's edge at 8 in. falls inside a quarter-foot sample); the girder then exactly from it
-            double q = 100 * (15 - 2.0 / 3), xc = (2.0 / 3 + 15) / 2;
+            double q = 100 * k * (15 - 2.0 / 3), xc = (2.0 / 3 + 15) / 2;
             Assert.AreEqual(q * (15 - xc) / 15, r.Beams[beam.Id].StartReaction.Dead, 0.1);
             Assert.AreEqual(q * xc / 15, r.Beams[beam.Id].EndReaction.Dead, 0.1);
             Assert.AreEqual(q, r.Beams[beam.Id].StartReaction.Dead + r.Beams[beam.Id].EndReaction.Dead, 1e-6);
@@ -114,10 +117,10 @@ namespace LoadManager.Tests
             var g = r.Beams[girder.Id];
             Assert.AreEqual(6, g.Points.Single().At, Tol, "the beam lands 6 ft along the girder");
             Assert.AreEqual(600, g.Partials.Sum(p => p.Load.Dead * (p.B - p.A)), Tol, "the wall standing on it");
-            Assert.AreEqual(end * 14 / 20 + 150 + 280.0 / 3, g.StartReaction.Dead, 1e-6);
-            Assert.AreEqual(end * 6 / 20 + 450 + 320.0 / 3, g.EndReaction.Dead, 1e-6);
+            Assert.AreEqual(end * 14 / 20 + 150 + 280.0 / 3 * k, g.StartReaction.Dead, 1e-6);
+            Assert.AreEqual(end * 6 / 20 + 450 + 320.0 / 3 * k, g.EndReaction.Dead, 1e-6);
             // and its own free body: ΣF and ΣM about its start, by hand from the loads it holds
-            double total = end + 600 + 200, moment = end * 6 + 600 * 15 + 6400.0 / 3;
+            double total = end + 600 + 200 * k, moment = end * 6 + 600 * 15 + 6400.0 / 3 * k;
             Assert.AreEqual(total, g.StartReaction.Dead + g.EndReaction.Dead, 1e-6);
             Assert.AreEqual(moment, g.EndReaction.Dead * 20, 1e-6);
         }

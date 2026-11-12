@@ -60,6 +60,11 @@
   either side; each joist by `BeamStatics` (continuous, EI constant), its reactions landing as from the level (`Source` the
   level ID). A bearing wall along them is the model's `WallNeedsBeam` error. A level's joists are one member, the level's
   ID (`FreeBody.OfJoists`; `Result.Joists`, `OnJoists`), checked by `GravityBalance`, opened from the side panel.
+  **The framing's own weight is always added** (owner 2026-11-12, no switch): `FramingWeight.PsfOn` (a joist's or flat-roof
+  rafter's weight over the spacing, from the model's size and the framing's species: `NDS_WoodLibrary`'s
+  `SpeciesInfo.WeightPlf`, G at 19 %) on every dead psf of a framed level (the level's, the zones', the uses'), in the
+  gravity and uplift passes alike. The dead load entered is the rest (sheathing, finishes, ceiling). Hand tests write it in
+  (`(10 + F) * width`).
   **The roof is a member** (owner 2026-11-11, gravity and wind): `FreeBody.RoofMember` (the roof level's id). Its body
   (`OfRoof`) has its loads E (`GravityLoadPath.PlateLoads`, kind by kind at their resultants) and each wall's and beam's
   share I, up, placed on plan (`PlanStart`, `PlanEnd`); a top wall or beam has the same I, down, `Other` the roof (never E).

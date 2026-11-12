@@ -35,23 +35,28 @@ namespace LoadManager.Tests
 
         private static RoofWindCase Uniform(double psf) => new RoofWindCase { Name = "uniform", PressureAt = (x, y) => psf };
 
+        /// <summary>The roof's D 15 with its rafters' own weight (psf; owner 2026-11-12: always added). On the S wall's 6 ft: 6 × this (90 without them).</summary>
+        private static double D15(Building b, Level lv) => 15 + FramingWeight.PsfOn(b, lv);
+
         /// <summary>
         /// Roof D 15, L 40 (dropped: only dead load resists), 30 psf up everywhere. S wall, 6 ft: D 90, W −180, 0.6 × 90 − 0.6 × 180
-        /// = −54 plf (net up). Interior, 10 ft: D 150, W −300, −90. N, 4 ft: D 60, W −120, −36.
+        /// = −54 plf (net up). Interior, 10 ft: D 150, W −300, −90. N, 4 ft: D 60, W −120, −36. The rafters' own weight is added to
+        /// the D 15 (<see cref="D15"/>).
         /// </summary>
         [TestMethod]
         public void UniformSuction_TributaryAndNet()
         {
             var b = OneStory(out var l2, out var s, out var i, out var n);
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15, Live = 40 });
+            double D = D15(b, l2);
             var r = GravityLoadPath.Uplift(b, LoadSection.Read(b), Uniform(-30));
             var rs = r[GravityLoadPath.Key(s.Id, l2.Id)].Load;
-            Assert.AreEqual(90, rs.Dead, Tol);
+            Assert.AreEqual(6 * D, rs.Dead, Tol);
             Assert.AreEqual(-180, rs.Wind, Tol);
             Assert.AreEqual(0, rs.Live, Tol);
-            Assert.AreEqual(-54, rs.Net, Tol);
-            Assert.AreEqual(-90, r[GravityLoadPath.Key(i.Id, l2.Id)].Load.Net, Tol);
-            Assert.AreEqual(-36, r[GravityLoadPath.Key(n.Id, l2.Id)].Load.Net, Tol);
+            Assert.AreEqual(0.6 * 6 * D - 108, rs.Net, Tol);
+            Assert.AreEqual(0.6 * 10 * D - 180, r[GravityLoadPath.Key(i.Id, l2.Id)].Load.Net, Tol);
+            Assert.AreEqual(0.6 * 4 * D - 72, r[GravityLoadPath.Key(n.Id, l2.Id)].Load.Net, Tol);
             // the gravity pass is untouched: no wind, the live load there
             var g = GravityLoadPath.Run(b, LoadSection.Read(b))[GravityLoadPath.Key(s.Id, l2.Id)].Load;
             Assert.AreEqual(0, g.Wind, Tol);
@@ -61,7 +66,8 @@ namespace LoadManager.Tests
         /// <summary>
         /// 40 psf up where x &lt; 10, 10 psf up elsewhere; roof D 15, but a zone x 20 to 30 with D 25. Along the S wall (6 ft):
         /// x &lt; 10: D 90, W −240, net −90; x 10 to 20: D 90, W −60, net −18; x &gt; 20: D 150, W −60, net +54. The most net uplift is
-        /// at x &lt; 10, its dead and wind together (not the most dead, 150, with the most wind, −240).
+        /// at x &lt; 10, its dead and wind together (not the most dead, 150, with the most wind, −240). The rafters' own weight is
+        /// added to both D 15 and D 25.
         /// </summary>
         [TestMethod]
         public void VaryingWind_DeadAndWindKeptTogether()
@@ -71,15 +77,16 @@ namespace LoadManager.Tests
             LoadSection.SetZones(b, new[] { new LoadZone { LevelId = l2.Id, Name = "Heavy", X0 = 20, Y0 = 0, X1 = 30, Y1 = 20, Load = new AreaLoad { Dead = 25 } } });
             var wind = new RoofWindCase { Name = "west end", PressureAt = (x, y) => x < 10 ? -40 : -10 };
             var rs = GravityLoadPath.Uplift(b, LoadSection.Read(b), wind)[GravityLoadPath.Key(s.Id, l2.Id)].Load;
-            Assert.AreEqual(90, rs.Dead, Tol);
+            Assert.AreEqual(6 * D15(b, l2), rs.Dead, Tol);
             Assert.AreEqual(-240, rs.Wind, Tol);
-            Assert.AreEqual(-90, rs.Net, Tol);
+            Assert.AreEqual(0.6 * 6 * D15(b, l2) - 144, rs.Net, Tol);
         }
 
         /// <summary>
         /// Two stories, walls 10 psf: Level 2 (10 ft) D 12, roof (19 ft) D 15 and 30 psf up. The roof on S2 (10 ft): D 150, W −300.
         /// S1 (floor 6 ft): D 72 + 150 + S2's weight 10 × 9 = 90, so D 312, W −300: net 0.6 × 312 − 180 = +7.2 (held down). At the
-        /// foundation S1's own weight 10 × 10 is added: D 412, net +67.2.
+        /// foundation S1's own weight 10 × 10 is added: D 412, net +67.2. The joists' and rafters' own weight is added to each
+        /// level's D (owner 2026-11-12).
         /// </summary>
         [TestMethod]
         public void TwoStories_UpliftComesDownAgainstTheDeadLoad()
@@ -99,22 +106,25 @@ namespace LoadManager.Tests
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 12, Live = 40 });
             LoadSection.SetLevel(b, rf.Id, new AreaLoad { Dead = 15, Snow = 30 });
             LoadSection.SetWallDead(b, 10);
+            double Dr = D15(b, rf), D2 = 12 + FramingWeight.PsfOn(b, l2);
+            double s1Dead = 6 * D2 + 10 * Dr + 90;                     // 312 without the framing
             var r = GravityLoadPath.Uplift(b, LoadSection.Read(b), Uniform(-30));
             var top = r[GravityLoadPath.Key(s2.Id, rf.Id)].Load;
-            Assert.AreEqual(150, top.Dead, Tol);
+            Assert.AreEqual(10 * Dr, top.Dead, Tol);
             Assert.AreEqual(-300, top.Wind, Tol);
             var a = r[GravityLoadPath.Key(s1.Id, l2.Id)].Load;
-            Assert.AreEqual(312, a.Dead, Tol);
+            Assert.AreEqual(s1Dead, a.Dead, Tol);
             Assert.AreEqual(-300, a.Wind, Tol);
-            Assert.AreEqual(7.2, a.Net, Tol);
+            Assert.AreEqual(0.6 * s1Dead - 180, a.Net, Tol);
             var f = r.Foundation.Single(x => x.Id == s1.Id).Line;
-            Assert.AreEqual(412, f.Dead, Tol);
-            Assert.AreEqual(67.2, f.Net, Tol);
+            Assert.AreEqual(s1Dead + 100, f.Dead, Tol);
+            Assert.AreEqual(0.6 * (s1Dead + 100) - 180, f.Net, Tol);
         }
 
         /// <summary>
         /// A beam along y = 10 on two posts, roof D 10 and 30 psf up: the beam takes 10 ft, D 100 and W −300 plf over 30 ft, each
-        /// end D 1500, W −4500 lb; on each post 0.6 × 1500 − 0.6 × 4500 = −1800 lb (net up), down to the foundation.
+        /// end D 1500, W −4500 lb; on each post 0.6 × 1500 − 0.6 × 4500 = −1800 lb (net up), down to the foundation. The rafters'
+        /// own weight is added to the D 10.
         /// </summary>
         [TestMethod]
         public void Beam_ReactionsLiftThePosts()
@@ -130,12 +140,13 @@ namespace LoadManager.Tests
             var c1 = b.AddColumn(b.Ground, l2, 0, 10);
             b.AddColumn(b.Ground, l2, 30, 10);
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 10, RoofLive = 20 });
+            double end = 150 * (10 + FramingWeight.PsfOn(b, l2));
             var r = GravityLoadPath.Uplift(b, LoadSection.Read(b), Uniform(-30));
-            Assert.AreEqual(1500, r.Beams[bm.Id].StartReaction.Dead, Tol);
+            Assert.AreEqual(end, r.Beams[bm.Id].StartReaction.Dead, Tol);
             Assert.AreEqual(-4500, r.Beams[bm.Id].StartReaction.Wind, Tol);
             Assert.AreEqual(0, r.Beams[bm.Id].StartReaction.RoofLive, Tol);
-            Assert.AreEqual(-1800, r.Columns[c1.Id].Load.Net, Tol);
-            Assert.AreEqual(-1800, r.Foundation.Single(x => x.Id == c1.Id).Point.Net, Tol);
+            Assert.AreEqual(0.6 * end - 2700, r.Columns[c1.Id].Load.Net, Tol);
+            Assert.AreEqual(0.6 * end - 2700, r.Foundation.Single(x => x.Id == c1.Id).Point.Net, Tol);
         }
 
         /// <summary>A wall top entered by hand (D 50, L 100) keeps its dead load and takes the wind found for it: D 50, W −180.</summary>
@@ -169,7 +180,8 @@ namespace LoadManager.Tests
 
         /// <summary>
         /// Two whole-building cases, 20 and 35 psf up, and C&amp;C 45 psf up; roof D 15. The S wall (6 ft): the 35 psf case governs,
-        /// 0.6 × 90 − 0.6 × 210 = −72 plf. Its tie: 0.6 × 90 − 0.6 × 270 = −108 plf, at 24 in. −216 lb a rafter.
+        /// 0.6 × 90 − 0.6 × 210 = −72 plf. Its tie: 0.6 × 90 − 0.6 × 270 = −108 plf, at 24 in. −216 lb a rafter. The 90 is 6 ×
+        /// <see cref="D15"/> with the rafters' own weight.
         /// </summary>
         [TestMethod]
         public void Envelope_GoverningCase_AndTheTies()
@@ -179,27 +191,29 @@ namespace LoadManager.Tests
             var lo = Uniform(-20); lo.Name = "low";
             var hi = Uniform(-35); hi.Name = "high";
             var u = WindUplift.Run(b, LoadSection.Read(b), new[] { lo, hi }, a => Uniform(-45));
+            double dead = 0.6 * 6 * D15(b, l2), mw = dead - 126, cc = dead - 162;   // −72 and −108 without the rafters
             var g = u.WallTop(GravityLoadPath.Key(s.Id, l2.Id));
             Assert.AreEqual("high", g.Case.Name);
-            Assert.AreEqual(-72, g.Net, Tol);
+            Assert.AreEqual(mw, g.Net, Tol);
             Assert.IsTrue(g.Lifts);
             var t = u.Ties[s.Id];
-            Assert.AreEqual(-108, t.Line.Net, Tol);
+            Assert.AreEqual(cc, t.Line.Net, Tol);
             Assert.AreEqual(24, t.SpacingIn, Tol);
-            Assert.AreEqual(-216, t.PerRafter, Tol);
+            Assert.AreEqual(2 * cc, t.PerRafter, Tol);
             Assert.AreEqual(12, t.SpanFt, Tol);                     // to the interior wall
             Assert.AreEqual(48, t.Area, Tol);                       // 12 × max(2, 12 / 3)
             Assert.AreEqual(21, u.Ties[n.Id].Area, Tol);            // 8 × 8 / 3 = 21.3, rounded
             // the owner's rule: the C&C where it is higher than the MWFRS in the same place (here 45 > 35 psf)
             Assert.AreEqual("C&C", t.Governs);
-            Assert.AreEqual(-72, t.Mwfrs.Net, Tol);
+            Assert.AreEqual(mw, t.Mwfrs.Net, Tol);
             Assert.AreEqual("high", t.MwfrsCase.Name);
-            Assert.AreEqual(-108, t.Cladding.Net, Tol);
+            Assert.AreEqual(cc, t.Cladding.Net, Tol);
         }
 
         /// <summary>
         /// The same with C&amp;C 25 psf up, under the 35 psf whole-building case: the MWFRS governs the tie, 0.6 × 90 − 0.6 × 210 =
-        /// −72 plf, −144 lb a rafter (owner: the worst case). With no C&amp;C at all, the MWFRS alone.
+        /// −72 plf, −144 lb a rafter (owner: the worst case). With no C&amp;C at all, the MWFRS alone. The 90 is 6 ×
+        /// <see cref="D15"/> with the rafters' own weight.
         /// </summary>
         [TestMethod]
         public void Ties_TheMwfrs_WhereItIsHigherThanTheCandC()
@@ -209,24 +223,25 @@ namespace LoadManager.Tests
             var lo = Uniform(-20); lo.Name = "low";
             var hi = Uniform(-35); hi.Name = "high";
             var u = WindUplift.Run(b, LoadSection.Read(b), new[] { lo, hi }, a => Uniform(-25));
+            double dead = 0.6 * 6 * D15(b, l2), mw = dead - 126;       // −72 without the rafters
             var t = u.Ties[s.Id];
             Assert.AreEqual("MWFRS", t.Governs);
-            Assert.AreEqual(-72, t.Line.Net, Tol);
-            Assert.AreEqual(-144, t.PerRafter, Tol);
+            Assert.AreEqual(mw, t.Line.Net, Tol);
+            Assert.AreEqual(2 * mw, t.PerRafter, Tol);
             Assert.AreEqual("high", t.Case.Name);
-            Assert.AreEqual(0.6 * 90 - 0.6 * 150, t.Cladding.Net, Tol, "the C&C kept beside it");
+            Assert.AreEqual(dead - 0.6 * 150, t.Cladding.Net, Tol, "the C&C kept beside it");
 
             var none = WindUplift.Run(b, LoadSection.Read(b), new[] { lo, hi }, null);
             Assert.AreEqual("MWFRS", none.Ties[s.Id].Governs);
             Assert.IsNull(none.Ties[s.Id].Cladding);
-            Assert.AreEqual(-72, none.Ties[s.Id].Line.Net, Tol);
+            Assert.AreEqual(mw, none.Ties[s.Id].Line.Net, Tol);
         }
 
         /// <summary>
         /// The tie place by place along its wall (ROADMAP step 4): the C&amp;C −45 psf in a corner zone 6 ft from the west end,
         /// −20 beyond; the MWFRS −35 everywhere. S wall, 6 ft of roof on it, D 15 → 90 plf. 1 to 6 ft (the first foot is the W wall's edge rafter): the C&amp;C,
         /// 0.6 × 90 − 0.6 × 270 = −108 plf (the MWFRS there −72); 6 to 29 ft: the MWFRS, 0.6 × 90 − 0.6 × 210 = −72 (the C&amp;C −18). The
-        /// whole tie its worst, −108 (C&amp;C).
+        /// whole tie its worst, −108 (C&amp;C). The 90 is 6 × <see cref="D15"/> with the rafters' own weight.
         /// </summary>
         [TestMethod]
         public void Ties_PlaceByPlace_TheCandCInItsZone_TheMwfrsBeyond()
@@ -236,6 +251,7 @@ namespace LoadManager.Tests
             var hi = Uniform(-35); hi.Name = "high";
             var cc = new RoofWindCase { Name = "C&C", PressureAt = (x, y) => x < 6 ? -45 : -20 };
             var u = WindUplift.Run(b, LoadSection.Read(b), new[] { hi }, a => cc);
+            double dead = 0.6 * 6 * D15(b, l2), ccNet = dead - 162, mw = dead - 126;   // −108 and −72 without the rafters
             var t = u.Ties[s.Id];
             Console.WriteLine(string.Join("\n", t.Along));
             // its first and last foot: the W and E walls' edge rafters (owner 2026-11-11), nothing on the S wall there
@@ -243,12 +259,12 @@ namespace LoadManager.Tests
             Assert.AreEqual(0, t.Along[0].A, Tol); Assert.AreEqual(1, t.Along[0].B, 0.01); Assert.AreEqual(0, t.Along[0].Line.Net, Tol);
             Assert.AreEqual(29, t.Along[3].A, 0.01); Assert.AreEqual(30, t.Along[3].B, Tol); Assert.AreEqual(0, t.Along[3].Line.Net, Tol);
             Assert.AreEqual(1, t.Along[1].A, 0.01); Assert.AreEqual(6, t.Along[1].B, 0.01);
-            Assert.AreEqual("C&C", t.Along[1].Governs); Assert.AreEqual(-108, t.Along[1].Line.Net, Tol);
+            Assert.AreEqual("C&C", t.Along[1].Governs); Assert.AreEqual(ccNet, t.Along[1].Line.Net, Tol);
             Assert.AreEqual(6, t.Along[2].A, 0.01); Assert.AreEqual(29, t.Along[2].B, 0.01);
-            Assert.AreEqual("MWFRS", t.Along[2].Governs); Assert.AreEqual(-72, t.Along[2].Line.Net, Tol);
+            Assert.AreEqual("MWFRS", t.Along[2].Governs); Assert.AreEqual(mw, t.Along[2].Line.Net, Tol);
             Assert.AreEqual("high", t.Along[2].Case.Name);
-            Assert.AreEqual(-216, t.Along[1].PerRafter(t.SpacingIn), Tol, "per rafter at 24 in");
-            Assert.AreEqual("C&C", t.Governs); Assert.AreEqual(-108, t.Line.Net, Tol, "the whole tie: its worst place");
+            Assert.AreEqual(2 * ccNet, t.Along[1].PerRafter(t.SpacingIn), Tol, "per rafter at 24 in");
+            Assert.AreEqual("C&C", t.Governs); Assert.AreEqual(ccNet, t.Line.Net, Tol, "the whole tie: its worst place");
         }
 
         // ------------------------------------------------------------------ the wind calculator's pressures on the plan

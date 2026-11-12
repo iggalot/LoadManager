@@ -16,7 +16,8 @@ namespace LoadManager.Tests
         /// A wall from the ground to the roof (19 ft), 30 ft long, Level 2 at 10 ft. Level 2 D 12 psf over 6 ft: 72 plf;
         /// roof D 15 over 10 ft: 150 plf; walls 10 psf. Free body of the whole wall: E 72 × 30 = 2160 at 10 ft, and the
         /// roof (a member, owner 2026-11-11: I, Other the roof) 150 × 30 = 4500 at 19 ft; W 10 × 19 × 30 = 5700; S under it 412 plf (72 + 150 + 9 × 10 above Level 2, 10 × 10 below)
-        /// × 30 = 12,360 = 2160 + 4500 + 5700. Nothing between its own two stories: they are inside it.
+        /// × 30 = 12,360 = 2160 + 4500 + 5700. Nothing between its own two stories: they are inside it. The joists' and rafters'
+        /// own weight is added to each level's D (D2 = 12 + F2, Dr = 15 + Fr; owner 2026-11-12).
         /// </summary>
         [TestMethod]
         public void WholeWall_TwoStories_FloorRoofWeightAndTheFoundation()
@@ -34,22 +35,23 @@ namespace LoadManager.Tests
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 12 });
             LoadSection.SetLevel(b, rf.Id, new AreaLoad { Dead = 15 });
             LoadSection.SetWallDead(b, 10);
+            double D2 = 12 + FramingWeight.PsfOn(b, l2), Dr = 15 + FramingWeight.PsfOn(b, rf);
 
             var fb = FreeBody.Of(b, LoadSection.Read(b), null, s.Id);
             Assert.AreEqual("wall", fb.Kind);
             var ext = fb.Of(FreeBodyPart.External).ToList();
             Assert.AreEqual(1, ext.Count, "the floor; the roof is a member (owner 2026-11-11)");
-            Assert.AreEqual(72, ext.Single(f => f.Z == 10).Load.Dead, Tol);
+            Assert.AreEqual(6 * D2, ext.Single(f => f.Z == 10).Load.Dead, Tol);
             var roof = fb.Of(FreeBodyPart.Internal).ToList();
             Assert.IsTrue(roof.Count > 0 && roof.All(f => f.Other == FreeBody.RoofMember(b) && !f.Up && System.Math.Abs(f.Z - 19) < Tol),
                 "the roof bears on it, at its rafters: pairs with the roof's free body");
-            Assert.AreEqual(4500, fb.Total(FreeBodyPart.Internal, null), Tol, "150 plf × 30 ft");
+            Assert.AreEqual(10 * Dr * 30, fb.Total(FreeBodyPart.Internal, null), Tol, "150 plf × 30 ft, and the rafters");
             Assert.AreEqual(5700, fb.Total(FreeBodyPart.Weight, null), Tol);
             var sup = fb.Of(FreeBodyPart.Support).Single();
             Assert.AreEqual(0, sup.Z, Tol);
-            Assert.AreEqual(412, sup.Load.Dead, Tol);
+            Assert.AreEqual(6 * D2 + 10 * Dr + 190, sup.Load.Dead, Tol);
             Assert.IsTrue(sup.Up);
-            Assert.AreEqual(12360, fb.Total(FreeBodyPart.Support, null), Tol);
+            Assert.AreEqual((6 * D2 + 10 * Dr) * 30 + 5700, fb.Total(FreeBodyPart.Support, null), Tol);
             Assert.AreEqual(0, fb.Imbalance(null), Tol);
             var c = fb.Combinations(DesignMethod.Asd);
             Assert.IsTrue(c.Count > 0);
@@ -60,6 +62,7 @@ namespace LoadManager.Tests
         /// The beam of GravityLoadPathTests.WallOnABeam_TwoStories: E the floor D 100, L 400 plf over 30 ft and the wall on it
         /// D 200, Lr 200 plf from 10 to 20 ft; S 2500 D, 6000 L, 1000 Lr at each end. In D + L: E 3000 + 12,000 + 2000 = 17,000,
         /// S 2 × (2500 + 6000) = 17,000. The column under its start: E 2500 D from the beam at Level 2, S the same at its base.
+        /// The joists' and rafters' own weight is added to each level's D (D2 = 10 + F2, Dr = 10 + Fr; owner 2026-11-12).
         /// </summary>
         [TestMethod]
         public void BeamAndColumn_Balance()
@@ -83,24 +86,27 @@ namespace LoadManager.Tests
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 10, Live = 40 });
             LoadSection.SetWallDead(b, 10);
             var s = LoadSection.Read(b);
+            double D2 = 10 + FramingWeight.PsfOn(b, l2), Dr = 10 + FramingWeight.PsfOn(b, rf);
+            double inDL = 30 * 10 * D2 + 12000 + (10 * Dr + 100) * 10;   // the floor's D, its L, the wall's D over 10 ft
+            double end = 15 * 10 * D2 + (10 * Dr + 100) * 10 / 2;         // D at each end
 
             var fb = FreeBody.Of(b, s, null, bm.Id);
             Assert.AreEqual("beam", fb.Kind);
             var dl = LoadCombinations.Asd().First(x => x.Name == "D + L");
             // E the floor; I the wall standing on it (its reaction where the beam is cut from it) and the columns under its ends
-            Assert.AreEqual(17000, fb.Forces.Where(f => !f.Up).Sum(f => f.Resultant(dl)), Tol);
+            Assert.AreEqual(inDL, fb.Forces.Where(f => !f.Up).Sum(f => f.Resultant(dl)), Tol);
             Assert.IsTrue(fb.Of(FreeBodyPart.External).Any() && fb.Of(FreeBodyPart.Internal).Any(f => !f.Up && f.Other != null), "the floor E, the wall on it I");
-            Assert.AreEqual(17000, fb.HeldUp(dl), Tol);
+            Assert.AreEqual(inDL, fb.HeldUp(dl), Tol);
             Assert.AreEqual(0, fb.Imbalance(dl), Tol);
             Assert.AreEqual(2, fb.Of(FreeBodyPart.Internal).Count(f => f.Up), "its ends on the columns: I, the columns' reactions");
             Assert.IsFalse(fb.Of(FreeBodyPart.Support).Any(), "nothing of the foundation's on a beam");
             Assert.AreEqual(0, fb.Total(FreeBodyPart.Weight, dl), Tol);
 
             var fc = FreeBody.Of(b, s, null, c1.Id);
-            Assert.AreEqual(2500, fc.Of(FreeBodyPart.Internal).Single().Load.Dead, Tol, "the beam's end on it: I");
+            Assert.AreEqual(end, fc.Of(FreeBodyPart.Internal).Single().Load.Dead, Tol, "the beam's end on it: I");
             Assert.AreEqual(bm.Id, fc.Of(FreeBodyPart.Internal).Single().Other);
             Assert.AreEqual(10, fc.Of(FreeBodyPart.Internal).Single().Z, Tol);
-            Assert.AreEqual(2500, fc.Of(FreeBodyPart.Support).Single().Load.Dead, Tol, "the foundation under it: S");
+            Assert.AreEqual(end, fc.Of(FreeBodyPart.Support).Single().Load.Dead, Tol, "the foundation under it: S");
             Assert.IsTrue(fc.Combinations(DesignMethod.Asd).All(x => System.Math.Abs(fc.Imbalance(x)) < Tol));
 
             // the beam and the column together: the beam's start on the column is a pair inside the body, both halves cancel
@@ -108,7 +114,7 @@ namespace LoadManager.Tests
             Assert.AreEqual("body", both.Kind);
             Assert.AreEqual(2, both.InsideForces.Count(), "the beam's start reaction and its load on the column");
             Assert.AreEqual(0, both.Imbalance(dl), Tol);
-            Assert.AreEqual(17000, both.HeldUp(dl), Tol, "held up by the foundation under the column and the other column");
+            Assert.AreEqual(inDL, both.HeldUp(dl), Tol, "held up by the foundation under the column and the other column");
             Assert.AreEqual(1, both.Of(FreeBodyPart.Support).Count());
             Assert.AreEqual(1, both.Of(FreeBodyPart.Internal).Count(f => f.Up), "the beam's end on the other column: the cut");
         }
@@ -173,9 +179,12 @@ namespace LoadManager.Tests
                 {
                     // by hand: the roof zone replaces the roof's dead over x 10 to 14, a 10 ft strip, and the wall's own 10 psf x 10 ft:
                     // 4 ft at 400 + 100 = 500 plf, 6 ft at 100 + 100 = 200 plf: 2000 + 1200 = 3200 lb, its centroid
-                    // (2000 x 12 + 1200 x 17) / 3200 = 13.875 ft (the largest over the wall, 500 plf x 10 ft at 15 ft, was 5000 lb)
-                    Assert.AreEqual(3200, onBeam, Tol, "D: the wall on the beam");
-                    Assert.AreEqual(13.875, moOn / onBeam, 1e-6, "D: where it sits");
+                    // (2000 x 12 + 1200 x 17) / 3200 = 13.875 ft (the largest over the wall, 500 plf x 10 ft at 15 ft, was 5000 lb);
+                    // the rafters' own weight Fr (psf) is added to the zone's and the roof's D alike (owner 2026-11-12)
+                    double fr = 10 * FramingWeight.PsfOn(b, rf);
+                    double a4 = 4 * (500 + fr), a6 = 6 * (200 + fr);
+                    Assert.AreEqual(a4 + a6, onBeam, Tol, "D: the wall on the beam");
+                    Assert.AreEqual((a4 * 12 + a6 * 17) / (a4 + a6), moOn / onBeam, 1e-6, "D: where it sits");
                 }
             }
 
@@ -342,10 +351,10 @@ namespace LoadManager.Tests
             Assert.IsTrue(walls.Of(FreeBodyPart.Internal).All(f => f.Other == FreeBody.RoofMember(b)), "the walls alone: cut from the roof");
             Assert.AreEqual(0, walls.Imbalance(d), Tol);
 
-            // the roof's own free body: its loads (E) on the walls under it (I, up): 10 psf × 30 × 20 = 6000 D
+            // the roof's own free body: its loads (E) on the walls under it (I, up): 10 psf × 30 × 20 = 6000 D, and the rafters' own weight
             var roofBody = FreeBody.Of(b, s, null, FreeBody.RoofMember(b));
             Assert.IsNotNull(roofBody);
-            Assert.AreEqual(6000, roofBody.Total(FreeBodyPart.External, d), Tol);
+            Assert.AreEqual(600 * (10 + FramingWeight.PsfOn(b, rf)), roofBody.Total(FreeBodyPart.External, d), Tol);
             Assert.IsTrue(roofBody.Of(FreeBodyPart.Internal).All(f => f.Up));
             Assert.IsTrue(roofBody.Combinations(DesignMethod.Asd).All(x => roofBody.OutOfBalance(x) == null), "ΣFz and ΣM, every combination");
 

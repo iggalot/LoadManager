@@ -38,7 +38,8 @@ namespace LoadManager.Tests
 
         /// <summary>
         /// A 30 × 20 ft roof, rafters S-N at 24 in., D 10, an interior wall at x = 12 along them: it carries its rafter, 1 ft each
-        /// side, 20 plf; the end walls 1 ft each, 10 plf. The whole roof, 600 sq ft × 10 = 6000 lb, is carried, once.
+        /// side, 20 plf; the end walls 1 ft each, 10 plf. The whole roof, 600 sq ft × 10 = 6000 lb, is carried, once. The rafters'
+        /// own weight F (psf) is added to the 10 (owner 2026-11-12).
         /// </summary>
         [TestMethod]
         public void AWallAlongTheRafters_CarriesItsStrip()
@@ -46,15 +47,16 @@ namespace LoadManager.Tests
             var b = Box(0, out var l2, out _, out var w);
             var i = b.AddWall(b.Ground, l2, 12, 0, 12, 20);
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 10 });
+            double D = 10 + FramingWeight.PsfOn(b, l2);
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
             Assert.AreEqual(0, r.ModelErrors.Count);
-            Assert.AreEqual(20, r[GravityLoadPath.Key(i.Id, l2.Id)].Load.Dead, Tol);
+            Assert.AreEqual(2 * D, r[GravityLoadPath.Key(i.Id, l2.Id)].Load.Dead, Tol);
             Assert.AreEqual(2, r[GravityLoadPath.Key(i.Id, l2.Id)].TributaryMax, Tol);
-            Assert.AreEqual(10, r[GravityLoadPath.Key(w.Id, l2.Id)].Load.Dead, Tol);
-            Assert.AreEqual(6000, Carried(r, l2).Dead, 1e-6);
+            Assert.AreEqual(1 * D, r[GravityLoadPath.Key(w.Id, l2.Id)].Load.Dead, Tol);
+            Assert.AreEqual(600 * D, Carried(r, l2).Dead, 1e-6);
             var ac = r.AreaChecks.Single();
             Assert.AreEqual(600, ac.Area, Tol);
-            Assert.AreEqual(6000, ac.Applied.Dead, Tol);
+            Assert.AreEqual(600 * D, ac.Applied.Dead, Tol);
             Assert.IsTrue(ac.Ok, ac.ToString());
         }
 
@@ -62,24 +64,26 @@ namespace LoadManager.Tests
         /// The same roof with 2 ft eaves all round, D 15, Lr 20: 34 × 24 = 816 sq ft. The S and N eaves are the S and N walls'
         /// (to the edge); the W and E rakes and their corners, past the S and N walls' ends, go onto the W and E walls: each
         /// carries its rafter (1 ft) and the 2 ft rake beside it, 3 ft × 15 = 45 plf, and the corners' 4 sq ft on its last foot
-        /// at each end. In all 816 × 15 = 12,240 lb dead and 16,320 lb roof live, every foot carried once.
+        /// at each end. In all 816 × 15 = 12,240 lb dead and 16,320 lb roof live, every foot carried once. The rafters' own
+        /// weight F (psf) is added to the 15 (owner 2026-11-12): D = 15 + F below.
         /// </summary>
         [TestMethod]
         public void FlatRoofWithEaves_EveryFootCarried()
         {
             var b = Box(2, out var l2, out _, out var w);
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15, RoofLive = 20 });
+            double D = 15 + FramingWeight.PsfOn(b, l2);
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
             Assert.AreEqual(0, r.ModelErrors.Count);
             var ac = r.AreaChecks.Single();
             Assert.AreEqual(816, ac.Area, 1e-6);
-            Assert.AreEqual(12240, ac.Applied.Dead, 1e-6);
+            Assert.AreEqual(816 * D, ac.Applied.Dead, 1e-6);
             Assert.IsTrue(ac.Ok, ac.ToString());
-            Assert.AreEqual(12240, Carried(r, l2).Dead, 1e-6);
+            Assert.AreEqual(816 * D, Carried(r, l2).Dead, 1e-6);
             Assert.AreEqual(16320, Carried(r, l2).RoofLive, 1e-6);
             var rw = r[GravityLoadPath.Key(w.Id, l2.Id)];
-            Assert.AreEqual(15 * (3 * 20 + 2 * 4), rw.FromLevelProfile.Total().Dead, 1e-6);
-            Assert.AreEqual(45, rw.FromLevelProfile.At(10).Dead, 1e-6);
+            Assert.AreEqual(D * (3 * 20 + 2 * 4), rw.FromLevelProfile.Total().Dead, 1e-6);
+            Assert.AreEqual(3 * D, rw.FromLevelProfile.At(10).Dead, 1e-6);
             Assert.IsFalse(r.Notes.Any(n => n.Contains("on no wall or beam")));
         }
 
@@ -123,12 +127,13 @@ namespace LoadManager.Tests
             Assert.IsTrue(r.AreaChecks.All(x => x.Ok), string.Join("\n", r.AreaChecks));
             var floor = r.AreaChecks.Where(x => x.LevelId == l2.Id).ToList();
             Assert.AreEqual(568, floor.Sum(x => x.Area), 1e-6);
-            // by hand: 568 sq ft at D 12, less the tub's 16 at 12 plus at 40
-            Assert.AreEqual(568 * 12 + 16 * (40 - 12), floor.Aggregate(new PointLoad(), (a, x) => a + x.Applied).Dead, 1e-6);
+            // by hand: 568 sq ft at D 12, less the tub's 16 at 12 plus at 40; the joists' own weight F over all of it (owner 2026-11-12)
+            double F = FramingWeight.PsfOn(b, l2), Fr = FramingWeight.PsfOn(b, rf);
+            Assert.AreEqual(568 * (12 + F) + 16 * (40 - 12), floor.Aggregate(new PointLoad(), (a, x) => a + x.Applied).Dead, 1e-6);
             // and live: 40 over the floor but the hallway's 120 sq ft at 100 and the tub's 16 at 40
             Assert.AreEqual(568 * 40 + 120 * 60, floor.Aggregate(new PointLoad(), (a, x) => a + x.Applied).Live, 1e-6);
             Assert.AreEqual(floor.Aggregate(new PointLoad(), (a, x) => a + x.Applied).Live, Carried(r, l2).Live, 1e-6);
-            Assert.AreEqual(33 * 23 * 15, r.AreaChecks.Where(x => x.LevelId == rf.Id).Sum(x => x.Applied.Dead), 1e-6, "the roof, eaves in (the stair opening cuts the floor only)");
+            Assert.AreEqual(33 * 23 * (15 + Fr), r.AreaChecks.Where(x => x.LevelId == rf.Id).Sum(x => x.Applied.Dead), 1e-6, "the roof, eaves in (the stair opening cuts the floor only)");
         }
 
         /// <summary>
@@ -151,7 +156,7 @@ namespace LoadManager.Tests
             var ac = r.AreaChecks.Single();
             Assert.IsFalse(ac.Ok);
             Assert.AreEqual(96.0 / 816, ac.Off, 1e-6);
-            Assert.AreEqual(720 * 15, ac.Carried.Dead, 1e-6);
+            Assert.AreEqual(720 * (15 + FramingWeight.PsfOn(b, l2)), ac.Carried.Dead, 1e-6, "with the rafters' own weight (owner 2026-11-12)");
             Assert.IsTrue(r.Notes.Any(n => n.Contains("is on no wall or beam")), string.Join("\n", r.Notes));
         }
     }

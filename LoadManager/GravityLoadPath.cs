@@ -401,8 +401,12 @@ namespace LoadManager
 
             foreach (var lv in levels)
             {
-                var area = s.Level(lv.Id) ?? new AreaLoad();
-                var zones = s.ZonesOn(lv.Id).ToList();
+                // the framing's own weight on top of the dead load entered, everywhere on the level (owner 2026-11-12: FramingWeight)
+                double framing = FramingWeight.PsfOn(b, lv);
+                AreaLoad Framed(AreaLoad q) => q == null || framing <= 0 ? q
+                    : new AreaLoad { Dead = q.Dead + framing, Live = q.Live, RoofLive = q.RoofLive, Snow = q.Snow, Wind = q.Wind };
+                var area = Framed(s.Level(lv.Id) ?? new AreaLoad());
+                var zones = s.ZonesOn(lv.Id).Select(z => framing <= 0 ? z : new LoadZone { LevelId = z.LevelId, Name = z.Name, X0 = z.X0, Y0 = z.Y0, X1 = z.X1, Y1 = z.Y1, Load = Framed(z.Load ?? new AreaLoad()) }).ToList();
                 var plates = Plates(b, lv, roof, wind);
                 var bearing = b.Walls.Where(w => w.Direction != WallDirection.NotOrthogonal && b.LevelsAlong(w).Any(x => x.Id == lv.Id)).ToList();
                 var beams = b.Beams.Where(m => m.LevelId == lv.Id).ToList();
@@ -491,7 +495,7 @@ namespace LoadManager
                 }
                 // every bearing line's share of the floor or roof, beams and walls (used in (b) and (c))
                 // each framing area its use's loads (a balcony, a corridor), else the level's; a zone over it still wins (owner 2026-11-10)
-                AreaLoad UseOf(FramingArea fa) => s.UseOf(fa)?.Load;
+                AreaLoad UseOf(FramingArea fa) => Framed(s.UseOf(fa)?.Load);
                 var shares = Tributaries(lines.Where(l => l.Dir != WallDirection.NotOrthogonal).ToList(), plates, area, UseOf, zones, Most, Carries, out var accounts, out var plateLoads);
                 foreach (var ac in accounts)
                 {

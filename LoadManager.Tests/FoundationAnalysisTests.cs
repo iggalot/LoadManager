@@ -17,6 +17,12 @@ namespace LoadManager.Tests
     {
         private const double Tol = 1e-6;
 
+        /// <summary>
+        /// The S wall's dead load past its ends (plf): 6 ft of roof at D 15 and the rafters' own weight (owner 2026-11-12: always
+        /// added), and its own 10 psf × 10 ft: 6 × (15 + F) + 100 (190 without the rafters).
+        /// </summary>
+        private static double Dm(Building b) => 6 * (15 + FramingWeight.PsfOn(b, b.RoofLevel())) + 100;
+
         /// <summary>The S wall's stretch past the end walls' edge rafters (its first and last foot carry only itself).</summary>
         private static FoundationSegment Mid(System.Collections.Generic.IEnumerable<FoundationSegment> s) => s.Single(g => g.A < 15 && 15 < g.B);
 
@@ -51,23 +57,25 @@ namespace LoadManager.Tests
             Assert.AreEqual(3, w.Segments.Count, "the end walls take their edge rafters: the S wall's first and last foot carry only itself");
             Assert.AreEqual(100, w.Segments[0].Load.Dead, Tol);
             Assert.AreEqual(0, w.Segments[0].Load.RoofLive, Tol);
-            Assert.AreEqual(190, Mid(w.Segments).Load.Dead, Tol);
+            double dm = Dm(b);                                        // 190 and the rafters' own weight
+            Assert.AreEqual(dm, Mid(w.Segments).Load.Dead, Tol);
             Assert.AreEqual(120, Mid(w.Segments).Load.RoofLive, Tol);
-            Assert.AreEqual(310, w.Line.Max, Tol);
+            Assert.AreEqual(dm + 120, w.Line.Max, Tol);
             Assert.AreEqual("D + Lr", w.Line.MaxBy.Name);
             Assert.AreEqual(60, w.Line.Min, Tol);                     // 0.6 × 100 at the ends
             Assert.IsFalse(asd.Combinations.Any(c => c.Has(LoadType.Wind) || c.Has(LoadType.Live)));
-            Assert.AreEqual(28 * 190 + 2 * 100, w.Total().Dead, Tol);
+            Assert.AreEqual(28 * dm + 2 * 100, w.Total().Dead, Tol);
 
             var lrfd = FoundationAnalysis.Run(b, LoadSection.Read(b), null, null, DesignMethod.Strength);
             var u = lrfd.Walls.Single(x => x.Id == s.Id);
-            Assert.AreEqual(420, u.Line.Max, Tol);
+            Assert.AreEqual(1.2 * dm + 192, u.Line.Max, Tol);
             Assert.AreEqual(90, u.Line.Min, Tol);                     // 0.9 × 100 at the ends
         }
 
         /// <summary>
         /// The roof lifted 30 psf: on the S wall W = −6 × 30 = −180 plf. ASD: 0.6D + 0.6W = 114 − 108 = 6 plf (still down); the most
-        /// is still D + Lr, 310 (the wind set to zero). Strength: 0.9D + 1.0W = 171 − 180 = −9 plf, uplift.
+        /// is still D + Lr, 310 (the wind set to zero). Strength: 0.9D + 1.0W = 171 − 180 = −9 plf, uplift. D is 190 plus the
+        /// rafters' own weight (<see cref="Dm"/>).
         /// </summary>
         [TestMethod]
         public void RoofWind_UpliftOnTheFooting()
@@ -77,12 +85,13 @@ namespace LoadManager.Tests
             var up = WindUplift.Run(b, sec, new[] { new RoofWindCase { Name = "uniform", PressureAt = (x, y) => -30 } }, null);
             var asd = FoundationAnalysis.Run(b, sec, up, null, DesignMethod.Asd).Walls.Single(x => x.Id == s.Id);
             Assert.AreEqual(-180, Mid(asd.Segments).Load.WindMin, Tol);
-            Assert.AreEqual(6, asd.Line.Min, Tol);
+            double dm = Dm(b);
+            Assert.AreEqual(0.6 * dm - 108, asd.Line.Min, Tol);
             Assert.AreEqual("0.6D + 0.6W", asd.Line.MinBy.Combination.Name);
             Assert.AreEqual("uniform", asd.Line.MinBy.Wind.Name);
-            Assert.AreEqual(310, asd.Line.Max, Tol);
+            Assert.AreEqual(dm + 120, asd.Line.Max, Tol);
             var lrfd = FoundationAnalysis.Run(b, sec, up, null, DesignMethod.Strength).Walls.Single(x => x.Id == s.Id);
-            Assert.AreEqual(-9, lrfd.Line.Min, Tol);
+            Assert.AreEqual(0.9 * dm - 180, lrfd.Line.Min, Tol);
             Assert.IsTrue(lrfd.Line.Lifts);
         }
 
@@ -224,9 +233,10 @@ namespace LoadManager.Tests
             Assert.AreEqual(-180, seg.Load.Wind(a.Name), Tol);
             Assert.AreEqual(-60, seg.Load.Wind(bb.Name), Tol);
             var c06 = r.Cases.Where(c => c.Combination.Name == "0.6D + 0.6W").ToList();
-            Assert.AreEqual(6, seg.Combined[r.Cases.IndexOf(c06.Single(c => c.Wind == a))].Min, Tol);
-            Assert.AreEqual(78, seg.Combined[r.Cases.IndexOf(c06.Single(c => c.Wind == bb))].Min, Tol);
-            Assert.AreEqual(6, w0.Line.Min, Tol);
+            double dm = Dm(b);                                        // 190 and the rafters' own weight
+            Assert.AreEqual(0.6 * dm - 108, seg.Combined[r.Cases.IndexOf(c06.Single(c => c.Wind == a))].Min, Tol);
+            Assert.AreEqual(0.6 * dm - 36, seg.Combined[r.Cases.IndexOf(c06.Single(c => c.Wind == bb))].Min, Tol);
+            Assert.AreEqual(0.6 * dm - 108, w0.Line.Min, Tol);
             Assert.AreSame(a, w0.Line.MinBy.Wind);
 
             var p = w0.Points.Single();

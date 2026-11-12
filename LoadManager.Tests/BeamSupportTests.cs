@@ -9,12 +9,16 @@ namespace LoadManager.Tests
     /// <summary>
     /// A beam on supports anywhere along it (owner 2026-11-10): a cantilever past its last support by statics, a beam
     /// continuous over three (EI the same along it), one that cannot stand. A flat roof 30 (W-E) × 20 (S-N), framing S-N onto
-    /// the S and N walls; a beam along y = 10, 30 ft: D 10 psf × 10 ft = 100 plf, 3000 lb, its resultant at 15 ft.
+    /// the S and N walls; a beam along y = 10, 30 ft: D 10 psf × 10 ft = 100 plf, 3000 lb, its resultant at 15 ft. The rafters' own weight F is added
+    /// to the 10 psf (owner 2026-11-12): every dead value below × K = (10 + F) / 10.
     /// </summary>
     [TestClass]
     public class BeamSupportTests
     {
         private const double Tol = 1e-6;
+
+        /// <summary>The roof's dead load with its rafters' own weight over the 10 psf entered (owner 2026-11-12: self weight always added).</summary>
+        private static double K(Building b, Level l2) => (10 + FramingWeight.PsfOn(b, l2)) / 10;
 
         private static Building Story(out Level l2, out Beam bm)
         {
@@ -48,11 +52,11 @@ namespace LoadManager.Tests
             Assert.AreEqual("start", rb.Supports[0].Name);
             Assert.AreEqual("at 12 ft", rb.Supports[1].Name);
             Assert.AreEqual(c2.Id, rb.Supports[1].On);
-            Assert.AreEqual(-750, rb.Supports[0].Reaction.Dead, Tol);
-            Assert.AreEqual(3750, rb.Supports[1].Reaction.Dead, Tol);
+            Assert.AreEqual(-750 * K(b, l2), rb.Supports[0].Reaction.Dead, Tol);
+            Assert.AreEqual(3750 * K(b, l2), rb.Supports[1].Reaction.Dead, Tol);
             Assert.IsNull(rb.EndOn, "its end is the cantilever's tip");
-            Assert.AreEqual(-750, r.Columns[c1.Id].Load.Dead, Tol);
-            Assert.AreEqual(3750, r.Columns[c2.Id].Load.Dead, Tol);
+            Assert.AreEqual(-750 * K(b, l2), r.Columns[c1.Id].Load.Dead, Tol);
+            Assert.AreEqual(3750 * K(b, l2), r.Columns[c2.Id].Load.Dead, Tol);
             Assert.IsTrue(rb.Notes.Any(n => n.Contains("pulls up on " + c1.Id)), string.Join(" | ", rb.Notes));
             Assert.IsTrue(rb.Notes.Any(n => n.Contains("18 ft past its last support")), string.Join(" | ", rb.Notes));
             Assert.IsNull(FreeBody.Of(b, s, r, bm.Id).OutOfBalance(null));
@@ -70,9 +74,9 @@ namespace LoadManager.Tests
             var r = GravityLoadPath.Run(b, s);
             var rb = r.Beams[bm.Id];
             Assert.AreEqual(3, rb.Supports.Count);
-            Assert.AreEqual(562.5, r.Columns[c1.Id].Load.Dead, Tol);
-            Assert.AreEqual(1875, r.Columns[c2.Id].Load.Dead, Tol);
-            Assert.AreEqual(562.5, r.Columns[c3.Id].Load.Dead, Tol);
+            Assert.AreEqual(562.5 * K(b, l2), r.Columns[c1.Id].Load.Dead, Tol);
+            Assert.AreEqual(1875 * K(b, l2), r.Columns[c2.Id].Load.Dead, Tol);
+            Assert.AreEqual(562.5 * K(b, l2), r.Columns[c3.Id].Load.Dead, Tol);
             Assert.AreEqual(0, rb.Notes.Count, string.Join(" | ", rb.Notes));
             Assert.IsNull(FreeBody.Of(b, s, r, bm.Id).OutOfBalance(null));
         }
@@ -133,8 +137,8 @@ namespace LoadManager.Tests
             var r = GravityLoadPath.Run(b, s);
             var rb = r.Beams[bm.Id];
             CollectionAssert.AreEqual(new[] { "at 5 ft", "at 25 ft" }, rb.Supports.Select(x => x.Name).ToArray());
-            Assert.AreEqual(1500, r.Columns[c1.Id].Load.Dead, Tol);
-            Assert.AreEqual(1500, r.Columns[c2.Id].Load.Dead, Tol);
+            Assert.AreEqual(1500 * K(b, l2), r.Columns[c1.Id].Load.Dead, Tol);
+            Assert.AreEqual(1500 * K(b, l2), r.Columns[c2.Id].Load.Dead, Tol);
             Assert.AreEqual(2, rb.Notes.Count(n => n.Contains("cantilever")), string.Join(" | ", rb.Notes));
             Assert.IsNull(FreeBody.Of(b, s, r, bm.Id).OutOfBalance(null));
         }
@@ -150,8 +154,8 @@ namespace LoadManager.Tests
             var c1 = b.AddColumn(b.Ground, l2, 3, 10);
             var c2 = b.AddColumn(b.Ground, l2, 21, 10);
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
-            Assert.AreEqual(1000, r.Columns[c1.Id].Load.Dead, Tol);
-            Assert.AreEqual(2000, r.Columns[c2.Id].Load.Dead, Tol);
+            Assert.AreEqual(1000 * K(b, l2), r.Columns[c1.Id].Load.Dead, Tol);
+            Assert.AreEqual(2000 * K(b, l2), r.Columns[c2.Id].Load.Dead, Tol);
         }
     }
 }
