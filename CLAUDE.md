@@ -55,6 +55,11 @@
   in that case (its uplift pass) and the shear walls' connections in it, so its combinations with W balance too
   (`Imbalance`, `ConnectionsUp`); in the window, the case picked under Wind is the combinations' W. Gravity free bodies check
   ΣFz and ΣM too (`FreeBody.OutOfBalance`), every member and the whole structure by `GravityBalance` (in `FoundationCheck.Run`).
+  **The joists carry what stands on bare framing** (owner 2026-11-12): `GravityLoadPath.Joisted`. A wall across them is a
+  point on each joist it crosses (the lever rule between neighbours), a column or a post on the joist under it or the two
+  either side; each joist by `BeamStatics` (continuous, EI constant), its reactions landing as from the level (`Source` the
+  level ID). A bearing wall along them is the model's `WallNeedsBeam` error. A level's joists are one member, the level's
+  ID (`FreeBody.OfJoists`; `Result.Joists`, `OnJoists`), checked by `GravityBalance`, opened from the side panel.
   **The roof is a member** (owner 2026-11-11, gravity and wind): `FreeBody.RoofMember` (the roof level's id). Its body
   (`OfRoof`) has its loads E (`GravityLoadPath.PlateLoads`, kind by kind at their resultants) and each wall's and beam's
   share I, up, placed on plan (`PlanStart`, `PlanEnd`); a top wall or beam has the same I, down, `Other` the roof (never E).

@@ -169,17 +169,106 @@ namespace LoadManager.Tests
             Assert.AreEqual(0, r.Count, "nothing calculated");
         }
 
+        /// <summary>
+        /// Owner 2026-11-12: a wall standing on the floor across its joists is a point on each joist it crosses. Level 2, 30 × 20 ft,
+        /// joists S-N at 16" (x = 0, 1.33, …, 29.33, 30) on the S and N walls only; a wall on it at y = 8, W-E, 9 ft tall at 10 psf:
+        /// 90 plf at its base, 2700 lb. A joist inside it takes 16" of it, 90 × 4/3 = 120 lb, 8 ft from the S wall on its 20 ft
+        /// span: 72 lb on the S wall, 48 on the N. All of them: 0.6 × 2700 = 1620 on the S wall, 1080 on the N. Nothing is lost.
+        /// </summary>
         [TestMethod]
-        public void WallOnTheFloorFraming_Noted()
+        public void WallAcrossTheJoists_APointOnEach_TheirReactionsOnTheWalls()
         {
-            var b = OneStory(out var l2, out _, out _, out _, out _);
+            var b = Building.New("Joists");
+            b.Roof.Shape = RoofShape.Flat;
+            b.Roof.Overhang = 0;
+            var l2 = b.AddLevel("Level 2", 10);
             var rf = b.AddLevel("Roof", 19);
+            var d = b.AddDiaphragm(l2, new Rect2(0, 0, 30, 20));
+            FramingAreas.Place(b, d, new Rect2(0, 0, 30, 20), SpanDirection.SouthNorth);
             b.AddDiaphragm(rf, new Rect2(0, 0, 30, 20));
+            var s = b.AddWall(b.Ground, l2, 0, 0, 30, 0);
+            var n = b.AddWall(b.Ground, l2, 0, 20, 30, 20);
+            b.AddWall(b.Ground, l2, 0, 0, 0, 20);
+            b.AddWall(b.Ground, l2, 30, 0, 30, 20);
             foreach (var (x0, y0, x1, y1) in new[] { (0.0, 0.0, 30.0, 0.0), (0.0, 20.0, 30.0, 20.0), (0.0, 0.0, 0.0, 20.0), (30.0, 0.0, 30.0, 20.0) })
-                b.AddWall(l2, rf, x0, y0, x1, y1);                     // the roof's joists on the walls round it
-            var odd = b.AddWall(l2, rf, 0, 8, 30, 8);                 // no wall under it at y = 8
+                b.AddWall(l2, rf, x0, y0, x1, y1);
+            var odd = b.AddWall(l2, rf, 0, 8, 30, 8);                 // no wall under it at y = 8: on the joists
+            LoadSection.SetWallDead(b, 10);
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
-            Assert.IsTrue(r.Notes.Any(x => x.StartsWith(odd.Id)));
+            Assert.IsTrue(r.Calculated, string.Join(" | ", r.ModelErrors.Select(e => e.Message)));
+            Assert.IsFalse(r.Notes.Any(x => x.StartsWith(odd.Id)), "carried, not lost: " + string.Join(" | ", r.Notes));
+            Assert.AreEqual(2700, r.OnJoists[odd.Id].carried.Total().Dead, 1e-6);
+            Assert.IsTrue(r.OnJoists[odd.Id].rest.IsEmpty);
+
+            var mid = r.Joists.Single(j => System.Math.Abs(j.Start.X - 44.0 / 3) < 1e-6);
+            Assert.AreEqual(120, mid.Points.Sum(p => p.Load.Dead), 1e-6, "16\" of the wall");
+            Assert.AreEqual(8, mid.Points.Single().At, 1e-6);
+            Assert.AreEqual(72, mid.Supports.Single(x => x.On == s.Id).Reaction.Dead, 1e-6);
+            Assert.AreEqual(48, mid.Supports.Single(x => x.On == n.Id).Reaction.Dead, 1e-6);
+
+            double OnWall(Wall w) => r[GravityLoadPath.Key(w.Id, l2.Id)].Here.Where(p => p.Source == l2.Id).Sum(p => p.Load.Dead);
+            Assert.AreEqual(1620, OnWall(s), 1e-6, "0.6 of 2700 on the S wall");
+            Assert.AreEqual(1080, OnWall(n), 1e-6);
+
+            // the free bodies: the wall on the joists (I, up, from them), the joists (what stands on them down, their walls
+            // up), each wall under them (I, down, from them); every one and the whole in equilibrium
+            var sec = LoadSection.Read(b);
+            var wb = FreeBody.Of(b, sec, r, odd.Id);
+            var under = wb.Of(FreeBodyPart.Internal).Where(f => f.Other == l2.Id).ToList();
+            Assert.AreEqual(2700, under.Sum(f => f.Resultant(null)), 1e-6, "held up by the joists, all of it");
+            Assert.IsFalse(wb.Of(FreeBodyPart.Support).Any(), "nothing left on 'nothing drawn'");
+            var jb = FreeBody.Of(b, sec, r, l2.Id);
+            Assert.AreEqual("joists", jb.Kind);
+            Assert.AreEqual(2700, jb.Of(FreeBodyPart.Internal).Where(f => !f.Up).Sum(f => f.Resultant(null)), 1e-6);
+            Assert.AreEqual(2700, jb.Of(FreeBodyPart.Internal).Where(f => f.Up).Sum(f => f.Resultant(null)), 1e-6);
+            var sb = FreeBody.Of(b, sec, r, s.Id);
+            Assert.AreEqual(1620, sb.Of(FreeBodyPart.Internal).Where(f => f.Other == l2.Id).Sum(f => f.Resultant(null)), 1e-6);
+            var g = GravityBalance.Run(b, sec, r);
+            Assert.AreEqual(0, g.Problems.Count, string.Join("\n", g.Problems.Select(p => p.Message)));
+            Assert.IsTrue(g.Balanced.Contains(l2.Id), "the joists in equilibrium, ΣM too");
+            Assert.IsNull(g.WholeOutOfBalance);
+        }
+
+        /// <summary>
+        /// A column standing on the floor between two joists (owner 2026-11-12): at x = 15, between the joists at 14.67 and 16 ft,
+        /// 1/3 ft from the first and 1 ft from the second: 3/4 of it on the first, 1/4 on the second (the lever rule), each
+        /// 10 ft along its 20 ft span, half on the S wall and half on the N. It carries a roof beam's end (x = 15, from the S wall).
+        /// </summary>
+        [TestMethod]
+        public void ColumnBetweenTwoJoists_TheLeverRule()
+        {
+            var b = Building.New("Post");
+            b.Roof.Shape = RoofShape.Flat;
+            b.Roof.Overhang = 0;
+            var l2 = b.AddLevel("Level 2", 10);
+            var rf = b.AddLevel("Roof", 19);
+            var d = b.AddDiaphragm(l2, new Rect2(0, 0, 30, 20));
+            FramingAreas.Place(b, d, new Rect2(0, 0, 30, 20), SpanDirection.SouthNorth);
+            var dr = b.AddDiaphragm(rf, new Rect2(0, 0, 30, 20));
+            FramingAreas.Place(b, dr, new Rect2(0, 0, 30, 20), SpanDirection.WestEast);
+            var s = b.AddWall(b.Ground, l2, 0, 0, 30, 0);
+            var n = b.AddWall(b.Ground, l2, 0, 20, 30, 20);
+            b.AddWall(b.Ground, l2, 0, 0, 0, 20);
+            b.AddWall(b.Ground, l2, 30, 0, 30, 20);
+            foreach (var (x0, y0, x1, y1) in new[] { (0.0, 0.0, 30.0, 0.0), (0.0, 20.0, 30.0, 20.0), (0.0, 0.0, 0.0, 20.0), (30.0, 0.0, 30.0, 20.0) })
+                b.AddWall(l2, rf, x0, y0, x1, y1);
+            var c = b.AddColumn(l2, rf, 15, 10);
+            b.AddBeam(rf, 15, 0, 15, 10);
+            b.AddBeam(rf, 15, 10, 15, 20);
+            LoadSection.SetLevel(b, rf.Id, new AreaLoad { Dead = 10 });
+            var r = GravityLoadPath.Run(b, LoadSection.Read(b));
+            Assert.IsTrue(r.Calculated, string.Join(" | ", r.ModelErrors.Select(e => e.Message)));
+            var cl = r.Columns[c.Id];
+            double P = cl.Load.Dead;
+            Assert.IsTrue(P > 0);
+            Assert.AreEqual(l2.Id, cl.BaseOn, "on the joists");
+            var j1 = r.Joists.Single(j => System.Math.Abs(j.Start.X - 44.0 / 3) < 1e-6);
+            var j2 = r.Joists.Single(j => System.Math.Abs(j.Start.X - 16) < 1e-6);
+            Assert.AreEqual(0.75 * P, j1.Points.Single().Load.Dead, 1e-6);
+            Assert.AreEqual(0.25 * P, j2.Points.Single().Load.Dead, 1e-6);
+            Assert.AreEqual(0.375 * P, j1.Supports.Single(x => x.On == s.Id).Reaction.Dead, 1e-6, "half of 3/4, at mid-span");
+            var g = GravityBalance.Run(b, LoadSection.Read(b), r);
+            Assert.AreEqual(0, g.Problems.Count, string.Join("\n", g.Problems.Select(p => p.Message)));
         }
 
         // ------------------------------------------------------------------ beams and columns

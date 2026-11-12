@@ -39,6 +39,8 @@ namespace LoadManager
             // every wall, beam and column, and the roof (owner 2026-11-11: a member, its loads reaching them as pairs)
             var ids = b.Walls.Select(w => w.Id).Concat(b.Beams.Select(m => m.Id)).Concat(b.Columns.Select(c => c.Id)).ToList();
             if (FreeBody.RoofMember(b) is string roof && path.PlateLoads.Any(x => x.LevelId == roof)) ids.Add(roof);
+            // and each level's joists carrying what stands on them (owner 2026-11-12)
+            ids.AddRange(path.Joists.Select(j => j.LevelId).Distinct().Where(x => !ids.Contains(x)));
             foreach (var id in ids)
             {
                 var fb = FreeBody.Of(b, s, path, id);

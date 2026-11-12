@@ -415,6 +415,7 @@ namespace LoadManager
                     case Beam m: one = OfBeam(b, path, m); break;
                     case Column c: one = OfColumn(b, path, c); break;
                     case Level lv when lv.Id == RoofMember(b): one = OfRoof(b, path, lv); break;
+                    case Level lv when path.Joists.Any(j => j.LevelId == lv.Id): one = OfJoists(b, path, lv); break;
                     default: continue;
                 }
                 AddWind(b, one, lateral, pairs);
@@ -742,6 +743,39 @@ namespace LoadManager
             return fb;
         }
 
+        /// <summary>
+        /// A level's joists as one member (owner 2026-11-12; the level's ID stands for them): what stands on them (I, down: each
+        /// wall across them a point at each joist it crosses, a column or a post on the joists either side) and their
+        /// reactions on the walls, beams and columns holding them (I, up), each joist by its own statics. The floor's own loads
+        /// are on its walls and beams directly, not here.
+        /// </summary>
+        private static FreeBody OfJoists(Building b, GravityLoadPath.Result path, Level lv)
+        {
+            var list = path.Joists.Where(j => j.LevelId == lv.Id).ToList();
+            double x0 = list.Min(j => Math.Min(j.Start.X, j.End.X)), y0 = list.Min(j => Math.Min(j.Start.Y, j.End.Y));
+            double x1 = list.Max(j => Math.Max(j.Start.X, j.End.X)), y1 = list.Max(j => Math.Max(j.Start.Y, j.End.Y));
+            double z = lv.Elevation;
+            var fb = New(lv.Id, "joists", new Point2(x0, y0), new Point2(x1, y1), z, z);
+            foreach (var j in list)
+            {
+                foreach (var p in j.Points)
+                    fb.Forces.Add(new FreeBodyForce
+                    {
+                        Part = FreeBodyPart.Internal, What = $"{p.From} on a joist", Member = fb.Id, Other = p.From, Z = z, Load = ServiceLoad.Of(p.Load),
+                        PlanStart = p.Where, PlanEnd = p.Where,
+                    });
+                if (!j.Stands) continue;
+                foreach (var x in j.Supports.Where(x => !(Math.Abs(x.Reaction.Dead) + Math.Abs(x.Reaction.Live) + Math.Abs(x.Reaction.RoofLive) + Math.Abs(x.Reaction.Snow) + Math.Abs(x.Reaction.Wind) < 1e-9)))
+                    fb.Forces.Add(new FreeBodyForce
+                    {
+                        Part = FreeBodyPart.Internal, What = $"{x.On} under a joist", Member = fb.Id, Other = x.On, Z = z, Load = ServiceLoad.Of(x.Reaction), Up = true,
+                        PlanStart = x.Where, PlanEnd = x.Where,
+                    });
+            }
+            fb.Notes.Add($"{list.Count} joist{(list.Count == 1 ? "" : "s")} carrying what stands on the {lv.Name} framing, each by its own statics (continuous, EI constant).");
+            return fb;
+        }
+
         private static bool SameLoad(ServiceLoad a, ServiceLoad b) =>
             Math.Abs(a.Dead - b.Dead) < 1e-6 && Math.Abs(a.Live - b.Live) < 1e-6 && Math.Abs(a.RoofLive - b.RoofLive) < 1e-6 && Math.Abs(a.Snow - b.Snow) < 1e-6 && Math.Abs(a.PathWind - b.PathWind) < 1e-6;
 
@@ -823,7 +857,13 @@ namespace LoadManager
                         at = Math.Max(at, e);
                     }
                     if (at < len - 1e-6) bare = bare.Plus(baseLoad.Moved(x => x, at, len));
-                    AddProfile(fb, bare, FreeBodyPart.Support, "Under it: nothing drawn", zBase, true);
+                    // on the bare framing: the joists carry what is between the first and last joist it crosses (owner 2026-11-12)
+                    if (path.OnJoists.TryGetValue(w.Id, out var oj))
+                    {
+                        AddProfile(fb, oj.carried, FreeBodyPart.Internal, $"Under it: the {b.Level(oj.levelId)?.Name} joists", zBase, true, oj.levelId);
+                        AddProfile(fb, oj.rest, FreeBodyPart.Support, "Under it: nothing drawn", zBase, true);
+                    }
+                    else AddProfile(fb, bare, FreeBodyPart.Support, "Under it: nothing drawn", zBase, true);
                 }
             }
             foreach (var p in bottom.Points)
@@ -843,7 +883,7 @@ namespace LoadManager
         /// The walls and beams under a wall standing on an upper level, each with the stretch of the wall it is under (ft from
         /// the wall's start), walls first; in order along the wall.
         /// </summary>
-        private static List<(string id, double a, double e)> Under(Building b, Wall w)
+        internal static List<(string id, double a, double e)> Under(Building b, Wall w)
         {
             const double near = 0.25;
             double dx = w.End.X - w.Start.X, dy = w.End.Y - w.Start.Y, l = Math.Sqrt(dx * dx + dy * dy);
@@ -904,7 +944,7 @@ namespace LoadManager
             string on = r.BaseOn == "the foundation" ? null : r.BaseOn;
             fb.Forces.Add(new FreeBodyForce
             {
-                Part = r.BaseOn == "the foundation" || on == null ? FreeBodyPart.Support : FreeBodyPart.Internal, What = $"Base, on {r.BaseOn ?? "nothing drawn"}",
+                Part = r.BaseOn == "the foundation" || on == null ? FreeBodyPart.Support : FreeBodyPart.Internal, What = $"Base, on {(b.Find(on ?? "") is Level jl ? $"the {jl.Name} joists" : r.BaseOn ?? "nothing drawn")}",
                 Member = fb.Id, Other = on, Z = fb.Bottom, Load = ServiceLoad.Of(r.Load), Up = true,
             });
             return fb;

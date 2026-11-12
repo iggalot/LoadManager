@@ -169,7 +169,7 @@ namespace LoadManager.App
             view3D.Show(B);
         }
 
-        private string FreeBodyName => fb == null ? "" : fb.Kind == "roof" ? "the roof" : fb.Kind == "body" ? $"{fb.Id}" : $"{char.ToUpper(fb.Kind[0])}{fb.Kind.Substring(1)} {fb.Id}";
+        private string FreeBodyName => fb == null ? "" : fb.Kind == "roof" ? "the roof" : fb.Kind == "joists" ? $"the {B.Level(fb.Id)?.Name} joists" : fb.Kind == "body" ? $"{fb.Id}" : $"{char.ToUpper(fb.Kind[0])}{fb.Kind.Substring(1)} {fb.Id}";
 
         private void FreeBodyTitle()
         {
@@ -202,6 +202,20 @@ namespace LoadManager.App
                 };
                 roofButton.Click += (s, e) => OpenFreeBody(fbPicked.Concat(new[] { roofId }).ToList());
                 side.Children.Add(roofButton);
+            }
+            // each level's joists carrying what stands on them (owner 2026-11-12): a member too, not drawn in the view
+            foreach (var levelId in (loadPath?.Joists ?? new List<JoistLoad>()).Select(j => j.LevelId).Distinct().ToList())
+            {
+                string name = B.Level(levelId)?.Name ?? levelId;
+                var joistButton = new Button
+                {
+                    Content = fbPicked.Count == 0 ? $"The {name} joists' free body" : $"Add the {name} joists",
+                    Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left,
+                    ToolTip = $"The {name} joists carrying the walls, posts and columns standing on them with nothing else under them: each joist by its own statics",
+                };
+                string id = levelId;
+                joistButton.Click += (s, e) => OpenFreeBody(fbPicked.Concat(new[] { id }).ToList());
+                side.Children.Add(joistButton);
             }
             if (fbPicked.Count == 0) return;
             side.Children.Add(Para($"Picked: {string.Join(", ", fbPicked.OrderBy(x => x))}.", true));
@@ -406,7 +420,7 @@ namespace LoadManager.App
             if (m.Length > 0) nrm = new Point2(-(m.End.Y - m.Start.Y) / m.Length, (m.End.X - m.Start.X) / m.Length);
             if (m.Kind == "wall") return (m.Top - Building3DView.SlabThickness, m.Bottom, nrm);
             if (m.Kind == "beam") { double t = m.Top - Building3DView.SlabThickness; return (t, t - Building3DView.BeamDepth, nrm); }
-            if (m.Kind == "roof") return (m.Top, m.Top - Building3DView.SlabThickness, new Point2(0, 0));
+            if (m.Kind == "roof" || m.Kind == "joists") return (m.Top, m.Top - Building3DView.SlabThickness, new Point2(0, 0));
             var col = B.Find(m.Id) as BuildingModel.Model.Column;
             return (col != null ? Building3DView.ColumnTop(B, col) : m.Top, m.Bottom, new Point2(1, 0));
         }
@@ -425,7 +439,7 @@ namespace LoadManager.App
             Material Solid(Color k) => Mat(k);
             if (AllWalls && fbFraming) foreach (var m in fb.Members) WallFraming3D(g, m);
             // the roof (a member, owner 2026-11-11): the view draws walls, beams and columns only, so its deck is drawn here, see-through
-            foreach (var m in fb.Members.Where(x => x.Kind == "roof"))
+            foreach (var m in fb.Members.Where(x => x.Kind == "roof" || x.Kind == "joists"))
             {
                 double y0 = Math.Min(m.Start.Y, m.End.Y), y1 = Math.Max(m.Start.Y, m.End.Y), ym = (y0 + y1) / 2;
                 g.Children.Add(Strip(new Point2(Math.Min(m.Start.X, m.End.X), ym), new Point2(Math.Max(m.Start.X, m.End.X), ym), y1 - y0,
@@ -448,7 +462,7 @@ namespace LoadManager.App
                 // on the roof each force is where it is on plan (its own line, a wall's or a beam's, or a resultant's point)
                 Point2 On(double along)
                 {
-                    if (m.Kind != "roof") return m.At(along);
+                    if (m.Kind != "roof" && m.Kind != "joists") return m.At(along);
                     var ps = f.PlanStart ?? m.Start; var pe = f.PlanEnd ?? ps;
                     double l = Dist(ps, pe);
                     return l < 1e-9 ? ps : new Point2(ps.X + (pe.X - ps.X) * along / l, ps.Y + (pe.Y - ps.Y) * along / l);
