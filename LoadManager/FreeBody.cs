@@ -478,7 +478,7 @@ namespace LoadManager
         {
             switch (b?.Find(id))
             {
-                case Wall w: return New(w.Id, "wall", w.Start, w.End, Elev(b, w.BaseLevelId), Elev(b, w.TopLevelId));
+                case Wall w: return New(w.Id, "wall", w.Start, w.End, Elev(b, w.BaseLevelId), b.WallTopElevation(w));
                 case Beam m: return New(m.Id, "beam", m.Start, m.End, Elev(b, m.LevelId), Elev(b, m.LevelId));
                 case Column c: return New(c.Id, "column", c.At, c.At, Elev(b, c.BaseLevelId), Elev(b, c.TopLevelId));
                 default: return null;
@@ -789,7 +789,7 @@ namespace LoadManager
         private static FreeBody OfWall(Building b, LoadSection s, GravityLoadPath.Result path, Wall w)
         {
             double zBase = Elev(b, w.BaseLevelId);
-            var fb = New(w.Id, "wall", w.Start, w.End, zBase, Elev(b, w.TopLevelId));
+            var fb = New(w.Id, "wall", w.Start, w.End, zBase, b.WallTopElevation(w));
             double len = fb.Length;
             var stories = b.LevelsAlong(w);
             WallTopLoad Story(Level l) => path.TryGetValue(GravityLoadPath.Key(w.Id, l.Id), out var r) ? r : null;
@@ -832,7 +832,7 @@ namespace LoadManager
                         fb.Forces.Add(new FreeBodyForce { Part = p.Source == null ? FreeBodyPart.External : FreeBodyPart.Internal, What = p.From, Member = fb.Id, Other = p.Source, Z = lv.Elevation, A = p.At, B = p.At, Load = ServiceLoad.Of(p.Load) });
 
             // its own weight over the height counted
-            double h = tops[upTo].level.Elevation - zBase;
+            double h = b.WallTopAt(w, tops[upTo].level) - zBase;   // its roof section's plate (WallTops)
             if (s.WallDead > 0 && h > 0)
                 fb.Forces.Add(new FreeBodyForce { Part = FreeBodyPart.Weight, What = $"Own weight, {s.WallDead:0.##} psf × {h:0.##} ft", Member = fb.Id, Z = zBase + h / 2, A = 0, B = len, Load = new ServiceLoad { Dead = s.WallDead * h } });
             else fb.Notes.Add("No wall weight is entered (Floor and roof loads: the walls' own weight), so W is 0.");
@@ -840,7 +840,7 @@ namespace LoadManager
             // what holds it up: the bottom story's load with its own weight, on the foundation (S), or on each wall or beam under
             // it (I, their reactions where it is cut from them); the posts each on their own
             var bottom = tops[0].load;
-            var baseLoad = bottom.Profile.Plus(LoadProfile.Uniform(0, len, new LineLoad { Dead = s.WallDead * (tops[0].level.Elevation - zBase) }));
+            var baseLoad = bottom.Profile.Plus(LoadProfile.Uniform(0, len, new LineLoad { Dead = s.WallDead * (b.WallTopAt(w, tops[0].level) - zBase) }));
             bool ground = zBase <= 1e-6;
             if (ground) AddProfile(fb, baseLoad, FreeBodyPart.Support, "Under it: the foundation", zBase, true);
             else

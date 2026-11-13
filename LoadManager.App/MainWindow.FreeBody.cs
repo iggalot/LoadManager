@@ -528,7 +528,7 @@ namespace LoadManager.App
             double baseZ = m.Bottom;
             foreach (var lv in BuildingModel.Model.BuildingQueries.LevelsAlong(B, w))
             {
-                double h = lv.Elevation - baseZ - Building3DView.SlabThickness;
+                double h = BuildingModel.Model.WallTops.WallTopAt(B, w, lv) - baseZ - Building3DView.SlabThickness;
                 if (h > 1)
                 {
                     var f = WoodFraming.WallFraming.Build(m.Length, h, B.StudSizeOf(w, lv.Id), B.StudSpacingOf(w, lv.Id), 0);
