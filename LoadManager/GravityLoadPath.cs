@@ -494,7 +494,7 @@ namespace LoadManager
                 // (a4) a sectioned roof (hips, valleys, wings, dormers; owner 2026-11-12): its own statics, rafter by rafter
                 var roofProfiles = new Dictionary<string, LoadProfile>();
                 if (roof != null && lv.Id == roof.Id && RoofFrame.IsSectioned(b))
-                    SectionedRoof(b, s, lv, wind, framing, lines, landings, roofProfiles, result);
+                    SectionedRoof(b, s, lv, wind, lines, landings, roofProfiles, result);
 
                 // (b) the beams. What holds each up (SupportsOf: walls and columns anywhere along it, a beam at an end) decides
                 // the order: a beam framing into a girder is solved before the girder, and its reaction is a point load on it.
@@ -718,24 +718,14 @@ namespace LoadManager
         /// profile); a hip's or valley's foot, and whatever lands on a column, a point (a landing, the roof's ID its source). Each
         /// face a plate load (its resultant for the roof's free body), and one account of the roof: applied against carried.
         /// </summary>
-        private static void SectionedRoof(Building b, LoadSection s, Level lv, RoofWindCase wind, double framing, List<Line> lines,
+        private static void SectionedRoof(Building b, LoadSection s, Level lv, RoofWindCase wind, List<Line> lines,
                                           List<Landing> landings, Dictionary<string, LoadProfile> profiles, Result result)
         {
             var frame = RoofFrame.Of(b);
             if (frame.NotLaidOut != null) { result.Notes.Add($"{lv.Name}: the roof's framing is not laid out ({frame.NotLaidOut}): its loads are not traced down."); return; }
             var st = RoofStatics.Of(b, lv, frame);
-            var raw = s.Level(lv.Id) ?? new AreaLoad();
-            var zones = s.ZonesOn(lv.Id).Where(z => z.Load != null).ToList();
-            // the framing's weight per sq ft of slope (the main pitch's factor out): on each face at its own slope
-            double main = FramingWeight.SlopeFactor(b, lv), perSlope = framing / main;
-            IReadOnlyList<double> PsfAt(RoofRafter r, Point2 p)
-            {
-                var cover = zones.Where(z => z.X0 + Tol < p.X && p.X < z.X1 - Tol && z.Y0 + Tol < p.Y && p.Y < z.Y1 - Tol).ToList();
-                var q = cover.Count == 0 ? raw : new AreaLoad { Dead = cover.Max(z => z.Load.Dead), Live = cover.Max(z => z.Load.Live), RoofLive = cover.Max(z => z.Load.RoofLive), Snow = cover.Max(z => z.Load.Snow) };
-                double k = 1 / Math.Cos(r.SlopeDeg * Math.PI / 180);
-                return new[] { (q.Dead + perSlope) * k, q.Live, q.RoofLive, q.Snow, wind?.PressureAt?.Invoke(p.X, p.Y) ?? 0 };
-            }
-            st.Solve(5, m => RoofStatics.AreaLoads(m, 5, PsfAt));
+            var psfAt = SectionedRoofPsf(b, s, lv, new[] { wind });
+            st.Solve(5, m => RoofStatics.AreaLoads(m, 5, psfAt));
             result.Roof = st;
             foreach (var n in st.Notes) result.Notes.Add($"{lv.Name}, the roof: {n}");
             PointLoad Of(double[] p) => new PointLoad { Dead = p[0], Live = p[1], RoofLive = p[2], Snow = p[3], Wind = p[4] };
@@ -785,6 +775,31 @@ namespace LoadManager
             var ac = new AreaCheck { LevelId = lv.Id, Framing = "rafters, hips and valleys", Area = frame.Faces.Sum(x => x.Area), Applied = applied, Carried = carried, Off = off };
             if (!ac.Ok) result.Notes.Add($"{lv.Name}: {ac}. Draw the wall or beam that carries it.");
             result.AreaChecks.Add(ac);
+        }
+
+        /// <summary>
+        /// A sectioned roof's loads (psf on plan) at a point of a rafter's strip, as the load path takes them: D (the level's, or
+        /// the zones' over it, the most of each kind, on its face's slope, 1 / cos θ, with the framing's weight), L, Lr, S, then
+        /// each wind case's pressure there (+ down; a null case: 0). The one rule for the load path and the rafters' design.
+        /// </summary>
+        public static Func<RoofRafter, Point2, IReadOnlyList<double>> SectionedRoofPsf(Building b, LoadSection s, Level lv, IList<RoofWindCase> winds)
+        {
+            s = s ?? new LoadSection();
+            var raw = s.Level(lv.Id) ?? new AreaLoad();
+            var zones = s.ZonesOn(lv.Id).Where(z => z.Load != null).ToList();
+            // the framing's weight per sq ft of slope (the main pitch's factor out): on each face at its own slope
+            double perSlope = FramingWeight.PsfOn(b, lv) / FramingWeight.SlopeFactor(b, lv);
+            winds = winds ?? new RoofWindCase[0];
+            return (r, p) =>
+            {
+                var cover = zones.Where(z => z.X0 + Tol < p.X && p.X < z.X1 - Tol && z.Y0 + Tol < p.Y && p.Y < z.Y1 - Tol).ToList();
+                var q = cover.Count == 0 ? raw : new AreaLoad { Dead = cover.Max(z => z.Load.Dead), Live = cover.Max(z => z.Load.Live), RoofLive = cover.Max(z => z.Load.RoofLive), Snow = cover.Max(z => z.Load.Snow) };
+                double k = 1 / Math.Cos(r.SlopeDeg * Math.PI / 180);
+                var v = new double[4 + winds.Count];
+                v[0] = (q.Dead + perSlope) * k; v[1] = q.Live; v[2] = q.RoofLive; v[3] = q.Snow;
+                for (int i = 0; i < winds.Count; i++) v[4 + i] = winds[i]?.PressureAt?.Invoke(p.X, p.Y) ?? 0;
+                return v;
+            };
         }
 
         /// <summary>
