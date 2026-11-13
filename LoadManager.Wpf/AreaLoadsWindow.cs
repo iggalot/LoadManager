@@ -80,6 +80,30 @@ namespace LoadManager.Wpf
             wall.Children.Add(new TextBlock { Text = "carried down to the wall or footing under each wall", Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
             root.Children.Add(wall);
 
+            // a gable's or hip's ceiling (owner 2026-11-12): the roof level's diaphragm at the wall tops, its own entry, carried by the ceiling joists to the walls
+            if (roof != null && b.Roof != null && b.Roof.HasCeilingJoists)
+            {
+                var c = s.Ceiling(roof.Id);
+                string T(double? v) => v == null ? "" : v.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+                row.Children.Add(new TextBlock { Text = $"Ceiling under the roof ({roof.Name}), psf on plan:  D", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+                ceilingDead = new TextBox { Text = T(c?.Dead), Width = 56, Margin = new Thickness(0, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center };
+                AutomationProperties.SetName(ceilingDead, "Ceiling D");
+                row.Children.Add(ceilingDead);
+                row.Children.Add(new TextBlock { Text = "L (attic)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+                ceilingLive = new TextBox { Text = T(c?.Live), Width = 56, Margin = new Thickness(0, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center };
+                AutomationProperties.SetName(ceilingLive, "Ceiling L");
+                row.Children.Add(ceilingLive);
+                ceilingLevel = roof.Id;
+                root.Children.Add(row);
+                root.Children.Add(new TextBlock
+                {
+                    Text = "The ceiling joists carry it (Model defaults: their size), each the tie of its rafter pair; the roof's dead load above stays the roof's own. " +
+                           "ASCE 7-22 Table 4.3-1: an uninhabitable attic 10 psf without storage, 20 psf with. Both blank: not entered, and the ceiling joists are NOT DESIGNED.",
+                    TextWrapping = TextWrapping.Wrap, MaxWidth = 760, Foreground = Muted, Margin = new Thickness(0, 2, 0, 0),
+                });
+            }
+
             // area uses: the loads of a kind of part (owner 2026-11-10), given to the framing areas of that use
             root.Children.Add(new TextBlock { Text = "Area uses", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 2) });
             root.Children.Add(new TextBlock
@@ -162,6 +186,12 @@ namespace LoadManager.Wpf
             close.Content = "Close";
             close.IsDefault = true;
         }
+
+        private readonly TextBox ceilingDead, ceilingLive;
+        private readonly string ceilingLevel;
+
+        /// <summary>A gable's ceiling loads entered, by its roof level's ID (when OK; null: both blank, not entered). Empty: no gable.</summary>
+        public Dictionary<string, AreaLoad> Ceilings { get; } = new Dictionary<string, AreaLoad>();
 
         /// <summary>The area uses entered (when OK).</summary>
         public List<AreaUse> Uses { get; } = new List<AreaUse>();
@@ -265,7 +295,7 @@ namespace LoadManager.Wpf
         private void Accept()
         {
             bool good = true;
-            foreach (var t in rows.SelectMany(r => r.boxes).Concat(new[] { wallBox }))
+            foreach (var t in rows.SelectMany(r => r.boxes).Concat(new[] { wallBox, ceilingDead, ceilingLive }).Where(t => t != null))
             {
                 bool ok = Value(t) != null;
                 t.Background = ok ? Brushes.White : Bad;
@@ -313,6 +343,10 @@ namespace LoadManager.Wpf
             foreach (var (lv, b) in rows)
                 Levels[lv.Id] = new AreaLoad { Dead = Value(b[0]).Value, Live = Value(b[1]).Value, RoofLive = Value(b[2]).Value, Snow = Value(b[3]).Value };
             WallDead = Value(wallBox).Value;
+            Ceilings.Clear();
+            if (ceilingLevel != null)
+                Ceilings[ceilingLevel] = (ceilingDead.Text ?? "").Trim().Length == 0 && (ceilingLive.Text ?? "").Trim().Length == 0 ? null
+                    : new AreaLoad { Dead = Value(ceilingDead).Value, Live = Value(ceilingLive).Value };
             DialogResult = true;
         }
 

@@ -47,6 +47,19 @@ namespace LoadManager
         /// A sloped roof's dead load on plan for each psf on its slope: 1 / cos θ (owner 2026-11-12: the dead load acts on the
         /// roof's surface, the roof live load and snow on its horizontal projection, ASCE 7 4.8 and 7.1); 1 elsewhere.
         /// </summary>
+        /// <summary>A gable's or hip's ceiling joists on its roof level: their size (null: none: a flat roof, or turned off).</summary>
+        public static string CeilingJoistSizeOn(Building b, Level lv) =>
+            b?.Roof != null && b.Roof.HasCeilingJoists && lv != null && Joists.IsRoof(b, lv) ? b.Defaults?.CeilingJoistSize : null;
+
+        /// <summary>The ceiling joists' own weight over the ceiling (psf on plan, at the rafters' spacing; 0: none).</summary>
+        public static double CeilingPsfOn(Building b, Level lv)
+        {
+            string size = CeilingJoistSizeOn(b, lv);
+            if (string.IsNullOrEmpty(size)) return 0;
+            try { return SpeciesInfo.WeightPlf(SpeciesOf(b), size) / Joists.SpacingOf(b, lv); }
+            catch (ArgumentException) { return 0; }
+        }
+
         public static double SlopeFactor(Building b, Level lv)
         {
             var r = b?.Roof;

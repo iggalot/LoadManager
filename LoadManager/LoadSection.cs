@@ -160,6 +160,16 @@ namespace LoadManager
         /// </summary>
         [DataMember(Order = 6, EmitDefaultValue = false)] public Dictionary<string, string> AreaUses { get; set; }
 
+        /// <summary>
+        /// Roof level ID → the ceiling under that roof (owner 2026-11-12: its own entry): its dead load and the attic's live load
+        /// (psf on plan; ASCE 7-22 Table 4.3-1: an uninhabitable attic 10 psf without storage, 20 with). A gable's or hip's ceiling
+        /// joists carry it to the walls, the roof's dead load staying the roof's own; with none entered they are NOT DESIGNED.
+        /// </summary>
+        [DataMember(Order = 7, EmitDefaultValue = false)] public Dictionary<string, AreaLoad> Ceilings { get; set; }
+
+        /// <summary>The ceiling loads under a roof level, or null (none entered).</summary>
+        public AreaLoad Ceiling(string levelId) => levelId != null && Ceilings != null && Ceilings.TryGetValue(levelId, out var a) ? a : null;
+
         /// <summary>An area's use picked as "the level's loads" (<see cref="AreaUses"/>).</summary>
         public const string LevelsLoads = "";
 
@@ -188,7 +198,7 @@ namespace LoadManager
         public AreaLoad LoadOn(FramingArea a, string levelId) => UseOf(a)?.Load ?? Level(levelId);
 
         public bool IsEmpty => (WallTops == null || WallTops.Count == 0) && (Levels == null || Levels.Count == 0) && !(WallDead > 0) && (Zones == null || Zones.Count == 0)
-                               && (Uses == null || Uses.Count == 0) && (AreaUses == null || AreaUses.Count == 0);
+                               && (Uses == null || Uses.Count == 0) && (AreaUses == null || AreaUses.Count == 0) && (Ceilings == null || Ceilings.Count == 0);
 
         /// <summary>The loads entered on a wall's top on the story under <paramref name="topLevelId"/>, or null (none entered).</summary>
         public LineLoad WallTop(string wallId, string topLevelId) =>
@@ -267,6 +277,23 @@ namespace LoadManager
             if ((s.Level(levelId) ?? new AreaLoad()).SameAs(next)) return false;
             if (next.IsEmpty) s.Levels.Remove(levelId);
             else (s.Levels = s.Levels ?? new Dictionary<string, AreaLoad>())[levelId] = next;
+            s.Write(b);
+            return true;
+        }
+
+        /// <summary>
+        /// Sets the ceiling loads under a roof level (dead and live; null removes them: not entered). False when nothing changed
+        /// or there is no such level.
+        /// </summary>
+        public static bool SetCeiling(Building b, string levelId, AreaLoad load)
+        {
+            if (b?.Level(levelId) == null) return false;
+            var next = load == null ? null : new AreaLoad { Dead = P(load.Dead), Live = P(load.Live) };
+            var s = Read(b);
+            var now = s.Ceiling(levelId);
+            if (now == null ? next == null : next != null && now.SameAs(next)) return false;
+            if (next == null) s.Ceilings.Remove(levelId);
+            else (s.Ceilings = s.Ceilings ?? new Dictionary<string, AreaLoad>())[levelId] = next;
             s.Write(b);
             return true;
         }

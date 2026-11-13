@@ -205,9 +205,11 @@ namespace LoadManager.App
             double wallDead = w.WallDead;
             var zones = w.Zones;
             var uses = w.Uses;
+            var ceilings = w.Ceilings;
             string what = "Floor and roof loads: " + string.Join("; ", B.LevelsBottomUp.Where(l => levels.ContainsKey(l.Id)).Select(l => $"{l.Name} {levels[l.Id]} psf")) + $"; walls {wallDead:0.##} psf" +
-                          (uses.Count > 0 ? $"; uses {string.Join(", ", uses.Select(u => u.Name))}" : "") + (zones.Count > 0 ? $"; zones {string.Join(", ", zones.Select(z => z.Name))}." : ".");
-            if (!Edit(what, b => { LoadSection.SetAreaLoads(b, levels, wallDead); LoadSection.SetUses(b, uses); LoadSection.SetZones(b, zones); }) && !viewOnly) Say("No change.");
+                          (uses.Count > 0 ? $"; uses {string.Join(", ", uses.Select(u => u.Name))}" : "") + (zones.Count > 0 ? $"; zones {string.Join(", ", zones.Select(z => z.Name))}" : "") +
+                          string.Concat(ceilings.Select(c => c.Value == null ? "; ceiling not entered" : $"; ceiling D {c.Value.Dead:0.##}, L {c.Value.Live:0.##} psf")) + ".";
+            if (!Edit(what, b => { LoadSection.SetAreaLoads(b, levels, wallDead); LoadSection.SetUses(b, uses); LoadSection.SetZones(b, zones); foreach (var c in ceilings) LoadSection.SetCeiling(b, c.Key, c.Value); }) && !viewOnly) Say("No change.");
         }
 
         private void ShowUplift() => new Wpf.WindUpliftWindow(B, uplift, windWhy) { Owner = this }.Show();

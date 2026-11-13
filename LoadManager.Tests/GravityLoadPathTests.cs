@@ -166,6 +166,51 @@ namespace LoadManager.Tests
         }
 
         /// <summary>
+        /// The ceiling under a gable (owner 2026-11-12): the roof level's diaphragm at the wall tops, its framing areas the ceiling
+        /// joists, separate from the roof above, loaded by the Load Manager's ceiling entry (D 8, attic L 10 psf) and their own
+        /// weight (2x6 at the rafters' 24"). Framed S-N: the south wall takes half of 20 ft, 10 ft of it, on top of the roof's
+        /// 12 ft. Framed W-E: the south wall takes none of it. Turned off (a vault): none anywhere.
+        /// </summary>
+        [TestMethod]
+        public void GableCeiling_ItsOwnDiaphragmFraming_ToTheWalls()
+        {
+            var b = OneStory(out var l2, out var s, out var i, out _, out var w);
+            b.Walls.Remove(i);
+            b.Roof = new Roof { Shape = RoofShape.Gable, Ridge = RidgeAxis.WestEast, Pitch = 20, Overhang = 2 };
+            var d = b.Diaphragms.Single(x => x.LevelId == l2.Id);
+            FramingAreas.Place(b, d, new Rect2(0, 0, 30, 20), SpanDirection.SouthNorth);
+            LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15 });
+            double k = 1 / Math.Cos(20 * Math.PI / 180), Dr = 15 * k + F(b, l2);
+            double cj = SpeciesInfo.WeightPlf(Species.DouglasFirLarch, "2x6") / 2;
+            Assert.AreEqual(cj, FramingWeight.CeilingPsfOn(b, l2), 1e-12);
+
+            var r = GravityLoadPath.Run(b, LoadSection.Read(b));
+            Assert.AreEqual(12 * Dr, r[GravityLoadPath.Key(s.Id, l2.Id)].Load.Dead, Tol, "no ceiling entered: the roof alone");
+            Assert.IsTrue(r.Notes.Any(x => x.Contains("ceiling") && x.Contains("not entered")), string.Join(" | ", r.Notes));
+
+            Assert.IsTrue(LoadSection.SetCeiling(b, l2.Id, new AreaLoad { Dead = 8, Live = 10 }));
+            r = GravityLoadPath.Run(b, LoadSection.Read(b));
+            var rs = r[GravityLoadPath.Key(s.Id, l2.Id)];
+            Assert.AreEqual(12 * Dr + 10 * (8 + cj), rs.Load.Dead, Tol);
+            Assert.AreEqual(10 * 10, rs.Load.Live, Tol);
+            Assert.IsTrue(r.AreaChecks.All(x => x.Ok), string.Join("; ", r.AreaChecks));
+            Assert.IsTrue(r.AreaChecks.Any(x => x.Framing == "ceiling joists S-N"));
+
+            // the ceiling joists W-E: onto the west and east walls; the south wall only its edge joist's strip (half the 24" spacing)
+            d.Framing.Clear();
+            FramingAreas.Place(b, d, new Rect2(0, 0, 30, 20), SpanDirection.WestEast);
+            r = GravityLoadPath.Run(b, LoadSection.Read(b));
+            Assert.AreEqual(1 * 10, r[GravityLoadPath.Key(s.Id, l2.Id)].Load.Live, Tol);
+            Assert.AreEqual(15 * 10, r[GravityLoadPath.Key(w.Id, l2.Id)].Load.Live, Tol);
+
+            // turned off (a vault): the ceiling is not carried, and the entry is said to be unused
+            b.Roof.NoCeilingJoists = true;
+            r = GravityLoadPath.Run(b, LoadSection.Read(b));
+            Assert.AreEqual(0, r[GravityLoadPath.Key(w.Id, l2.Id)].Load.Live, Tol);
+            Assert.IsTrue(r.Notes.Any(x => x.Contains("turned off")), string.Join(" | ", r.Notes));
+        }
+
+        /// <summary>
         /// The joists S-N on the S wall only, nothing under their N ends: they cannot stand, so the model is not valid and
         /// nothing is calculated (owner 2026-11-10: never all of it put on the one wall).
         /// </summary>

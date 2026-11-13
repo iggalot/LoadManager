@@ -409,7 +409,21 @@ namespace LoadManager
                     : new AreaLoad { Dead = q.Dead * slope + framing, Live = q.Live, RoofLive = q.RoofLive, Snow = q.Snow, Wind = q.Wind };
                 var area = Framed(s.Level(lv.Id) ?? new AreaLoad());
                 var zones = s.ZonesOn(lv.Id).Select(z => framing <= 0 ? z : new LoadZone { LevelId = z.LevelId, Name = z.Name, X0 = z.X0, Y0 = z.Y0, X1 = z.X1, Y1 = z.Y1, Load = Framed(z.Load ?? new AreaLoad()) }).ToList();
-                var plates = Plates(b, lv, roof, wind);
+                // a gable's or hip's ceiling (owner 2026-11-12): the roof level's diaphragm framing, its ceiling joists, loaded by the
+                // Load Manager's ceiling entry and the joists' own weight
+                var ceiling = s.Ceiling(lv.Id);
+                double cjPsf = FramingWeight.CeilingPsfOn(b, lv);
+                var plates = Plates(b, lv, roof, wind, ceiling == null ? null : new AreaLoad { Dead = ceiling.Dead + cjPsf, Live = ceiling.Live });
+                if (wind == null && roof != null && lv.Id == roof.Id && b.Roof != null && b.Roof.IsSloped)
+                {
+                    bool framed = b.Diaphragms.Any(d => d.LevelId == lv.Id && d.Framing != null && d.Framing.Count > 0);
+                    if (!b.Roof.HasCeilingJoists && ceiling != null)
+                        result.Notes.Add($"{lv.Name}: the ceiling joists are turned off (a vault): the ceiling loads entered are not carried.");
+                    else if (b.Roof.HasCeilingJoists && ceiling == null)
+                        result.Notes.Add($"{lv.Name}: the ceiling under the roof is not entered (Loads > Edit loads, its dead load and the attic's live load): the ceiling joists carry nothing yet, NOT DESIGNED.");
+                    else if (b.Roof.HasCeilingJoists && !framed)
+                        result.Notes.Add($"{lv.Name}: the ceiling's loads are entered but its diaphragm has no framing areas: lay out the ceiling joists in the Building Model. Not carried.");
+                }
                 var bearing = b.Walls.Where(w => w.Direction != WallDirection.NotOrthogonal && b.LevelsAlong(w).Any(x => x.Id == lv.Id)).ToList();
                 var beams = b.Beams.Where(m => m.LevelId == lv.Id).ToList();
                 // the columns under this level: base below it, top at or above it
@@ -986,9 +1000,14 @@ namespace LoadManager
             /// <summary>The diaphragm it is on (null: a sloped roof).</summary>
             public string Diaphragm;
             public bool IsRoof;
+            /// <summary>Its own loads over all of it, no zones (a gable's ceiling); null: the level's, its areas' uses and zones.</summary>
+            public AreaLoad Own;
+            /// <summary>Its name in the accounts (null: "rafters" or "joists" and the way).</summary>
+            public string Name;
         }
 
-        private static List<Plate> Plates(Building b, Level lv, Level roofLevel, RoofWindCase wind)
+        /// <param name="ceiling">A gable's or hip's ceiling loads (psf on plan, its joists' weight in), when entered: the roof level's diaphragm framing, plates of their own.</param>
+        private static List<Plate> Plates(Building b, Level lv, Level roofLevel, RoofWindCase wind, AreaLoad ceiling = null)
         {
             var list = new List<Plate>();
             bool isRoof = roofLevel != null && lv.Id == roofLevel.Id;
@@ -1001,8 +1020,13 @@ namespace LoadManager
                 // rafters or trusses run across the ridge
                 var span = b.EffectiveRidge() == RidgeAxis.WestEast ? SpanDirection.SouthNorth : SpanDirection.WestEast;
                 list.Add(new Plate { Region = Region.Of(new[] { Grow(plan) }), Span = span, Overhang = o, Wind = wind, IsRoof = true, Spacing = (b.Defaults?.RafterSpacing ?? 0) / 12 });
-                return list;
+                // the ceiling (owner 2026-11-12): the roof level's diaphragm at the wall tops, separate from the roof above, its
+                // framing areas the ceiling joists, laid out as a floor's (no eaves), loaded by the ceiling entry; none when turned
+                // off (a vault) or not entered
+                if (ceiling == null || !b.Roof.HasCeilingJoists) return list;
+                o = 0;
             }
+            bool isCeiling = isRoof && b.Roof != null && b.Roof.IsSloped;
             // one plate per way the framing runs on a diaphragm (owner 2026-11-10/11): its joists run that way through every area
             // framed so and end where the framing turns, so what lands on it goes to the walls and beams under it; a flat roof's
             // eaves grow the areas' sides on the diaphragm's outline only
@@ -1023,8 +1047,9 @@ namespace LoadManager
                                                            Out(r.X1 + e, my) ? r.X1 + o : r.X1, Out(mx, r.Y1 + e) ? r.Y1 + o : r.Y1);
                         rects.Add((a, grown));
                     }
-                    list.Add(new Plate { Region = Region.Of(rects.Select(x => x.r)).Minus(holes), Span = run.Key, Overhang = o, Wind = isRoof ? wind : null, Areas = rects, Diaphragm = d.Id, IsRoof = isRoof,
-                                         Spacing = (isRoof ? b.Defaults?.RafterSpacing ?? 0 : b.Defaults?.FloorJoistSpacing ?? 0) / 12 });
+                    list.Add(new Plate { Region = Region.Of(rects.Select(x => x.r)).Minus(holes), Span = run.Key, Overhang = o, Wind = isRoof && !isCeiling ? wind : null, Areas = rects, Diaphragm = d.Id,
+                                         IsRoof = isRoof && !isCeiling, Spacing = (isRoof ? b.Defaults?.RafterSpacing ?? 0 : b.Defaults?.FloorJoistSpacing ?? 0) / 12,
+                                         Own = isCeiling ? ceiling : null, Name = isCeiling ? "ceiling joists " + (run.Key == SpanDirection.WestEast ? "W-E" : "S-N") : null });
                 }
             }
             return list;
@@ -1055,10 +1080,10 @@ namespace LoadManager
                 foreach (var x in strips) { taken[(x.m, p)] = new List<(double, double, double, PointLoad)>(); takenZones[(x.m, p)] = new List<string>(); }
                 foreach (var w in lines.Where(w => Across(w, p)))
                 {
-                    var (lo, hi, edge, load, z, span) = Tributary(w, p, lines, strips, carries, taken, takenZones, area, parts, zones, pick, out var one, out var wide);
+                    var (lo, hi, edge, load, z, span) = Tributary(w, p, lines, strips, carries, taken, takenZones, p.Own ?? area, parts, p.Own != null ? new List<LoadZone>() : zones, pick, out var one, out var wide);
                     per[w].Add((p, lo, hi, edge, load, z, span, one, wide));
                 }
-                applied[p] = Leftovers(p, lines, strips, taken, takenZones, area, parts, zones);
+                applied[p] = Leftovers(p, lines, strips, taken, takenZones, p.Own ?? area, parts, p.Own != null ? new List<LoadZone>() : zones);
             }
             foreach (var p in plates)
                 foreach (var x in AlongStrips(p, lines))
@@ -1076,14 +1101,14 @@ namespace LoadManager
                 plateLoads.Add(new PlateLoad
                 {
                     Diaphragm = p.Diaphragm, Area = sq, Total = load, MomentX = mx, MomentY = my,
-                    Framing = (p.IsRoof ? "rafters " : "joists ") + (p.Span == SpanDirection.WestEast ? "W-E" : "S-N"),
+                    Framing = p.Name ?? (p.IsRoof ? "rafters " : "joists ") + (p.Span == SpanDirection.WestEast ? "W-E" : "S-N"),
                 });
                 double Share(double a, double c) => Math.Abs(a) < 1e-6 ? (Math.Abs(c) < 1e-3 ? 0 : -1) : (a - c) / a;
                 var shares = new[] { Share(load.Dead, carried.Dead), Share(load.Live, carried.Live), Share(load.RoofLive, carried.RoofLive), Share(load.Snow, carried.Snow) };
                 accounts.Add(new AreaCheck
                 {
                     Diaphragm = p.Diaphragm, Area = sq, Applied = load, Carried = carried, Off = shares.OrderByDescending(Math.Abs).First(),
-                    Framing = (p.IsRoof ? "rafters " : "joists ") + (p.Span == SpanDirection.WestEast ? "W-E" : "S-N"),
+                    Framing = p.Name ?? (p.IsRoof ? "rafters " : "joists ") + (p.Span == SpanDirection.WestEast ? "W-E" : "S-N"),
                 });
             }
             var result = new Dictionary<Line, (double, double, double, LineLoad, List<string>, double, LoadProfile)>();
