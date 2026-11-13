@@ -739,6 +739,13 @@ namespace LoadManager
                     else if (!r.FromLevel.IsEmpty)
                         fb.Forces.Add(new FreeBodyForce { Part = FreeBodyPart.Internal, What = $"{m.Id} under it", Member = fb.Id, Other = m.Id, Z = z, A = 0, B = r.Span, Load = ServiceLoad.Of(r.FromLevel), Up = true, PlanStart = m.Start, PlanEnd = m.End });
                 }
+            // a sectioned roof's points: a hip's or valley's foot, what lands on a column (owner 2026-11-12)
+            foreach (var p in path.RoofPoints)
+                fb.Forces.Add(new FreeBodyForce
+                {
+                    Part = FreeBodyPart.Internal, What = $"{p.Source} under its {p.From}", Member = fb.Id, Other = p.Source, Z = z, Load = ServiceLoad.Of(p.Load), Up = true,
+                    PlanStart = p.Where, PlanEnd = p.Where,
+                });
             if (!path.PlateLoads.Any(x => x.LevelId == lv.Id)) fb.Notes.Add("The load path has no roof plates (nothing drawn under the roof).");
             return fb;
         }

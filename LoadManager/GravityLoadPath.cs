@@ -324,6 +324,13 @@ namespace LoadManager
             /// </summary>
             public List<ModelIssue> ModelErrors { get; } = new List<ModelIssue>();
             public bool Calculated => ModelErrors.Count == 0;
+            /// <summary>
+            /// A sectioned roof's statics (hips, valleys, wings, dormers; owner 2026-11-12): every rafter, pair, hip, valley, header
+            /// and ridge board with its loads and reactions by kind (sets D, L, Lr, S, W); null for a gable or a flat roof.
+            /// </summary>
+            public RoofStatics Roof { get; set; }
+            /// <summary>What the roof's members put on the walls, beams and columns as points (a hip's or valley's foot, a column under a rafter): the roof's free body.</summary>
+            public List<ConcentratedLoad> RoofPoints { get; } = new List<ConcentratedLoad>();
         }
 
         /// <summary>The model's errors: what stops every calculation here.</summary>
@@ -484,6 +491,11 @@ namespace LoadManager
                 // (a3) what stands on the floor's framing with no wall or beam under it (owner 2026-11-12)
                 Joisted(b, s, lv, result, landings, onFraming);
 
+                // (a4) a sectioned roof (hips, valleys, wings, dormers; owner 2026-11-12): its own statics, rafter by rafter
+                var roofProfiles = new Dictionary<string, LoadProfile>();
+                if (roof != null && lv.Id == roof.Id && RoofFrame.IsSectioned(b))
+                    SectionedRoof(b, s, lv, wind, framing, lines, landings, roofProfiles, result);
+
                 // (b) the beams. What holds each up (SupportsOf: walls and columns anywhere along it, a beam at an end) decides
                 // the order: a beam framing into a girder is solved before the girder, and its reaction is a point load on it.
                 // Beams that bear on each other round a loop (reciprocal framing) are solved together (SolveBeams).
@@ -536,6 +548,11 @@ namespace LoadManager
                     else
                     {
                         var (lo, hi, edge, load, met, span, beamProfile) = shares[me];
+                        if (roofProfiles.TryGetValue(m.Id, out var rpb))
+                        {
+                            beamProfile = (beamProfile == null || beamProfile.IsEmpty ? (load == null || load.IsEmpty ? new LoadProfile() : LoadProfile.Uniform(0, me.Length, load)) : beamProfile).Plus(rpb);
+                            load = beamProfile.Most(Most);
+                        }
                         r.TributaryMax = hi; r.TributaryMin = lo; r.FramingSpan = span;
                         r.FromLevel = load;
                         r.FromLevelProfile = beamProfile;
@@ -593,6 +610,11 @@ namespace LoadManager
                     var r = new WallTopLoad { WallId = w.Id, LevelId = lv.Id };
                     var (lo, hi, edge, load, met, span, levelProfile) = shares[me];
                     double len = me.Length;
+                    if (roofProfiles.TryGetValue(w.Id, out var rpw))
+                    {
+                        levelProfile = (levelProfile ?? new LoadProfile()).Plus(rpw);
+                        load = levelProfile.Most(Most);
+                    }
                     r.FromLevelProfile = levelProfile;
                     var aboveProfile = new LoadProfile();
                     r.TributaryMax = hi;
@@ -685,6 +707,84 @@ namespace LoadManager
             foreach (var c in b.Columns.Where(c => Elev(c.BaseLevelId) <= Tol))
                 result.Foundation.Add(new FoundationLoad { Id = c.Id, Where = c.At, Point = Col(c.Id).Load });
             return result;
+        }
+
+        /// <summary>
+        /// A sectioned roof's load path (owner 2026-11-12: hips, valleys, wings, dormers): no plate across a ridge but its own
+        /// statics (<see cref="RoofStatics"/>): each rafter its strip of the roof (the dead load on its own face's slope, 1 / cos θ,
+        /// with the framing's weight; Lr and S on plan; the zones' where they are; the uplift pass's wind where it acts), the
+        /// commons paired across the ridge, the jacks on the hips and valleys, the hips on the ridge board, a dormer on the roof
+        /// under it, all of it passed down. A rafter landing on a wall or beam is a step its strip's width along it (in its
+        /// profile); a hip's or valley's foot, and whatever lands on a column, a point (a landing, the roof's ID its source). Each
+        /// face a plate load (its resultant for the roof's free body), and one account of the roof: applied against carried.
+        /// </summary>
+        private static void SectionedRoof(Building b, LoadSection s, Level lv, RoofWindCase wind, double framing, List<Line> lines,
+                                          List<Landing> landings, Dictionary<string, LoadProfile> profiles, Result result)
+        {
+            var frame = RoofFrame.Of(b);
+            if (frame.NotLaidOut != null) { result.Notes.Add($"{lv.Name}: the roof's framing is not laid out ({frame.NotLaidOut}): its loads are not traced down."); return; }
+            var st = RoofStatics.Of(b, lv, frame);
+            var raw = s.Level(lv.Id) ?? new AreaLoad();
+            var zones = s.ZonesOn(lv.Id).Where(z => z.Load != null).ToList();
+            // the framing's weight per sq ft of slope (the main pitch's factor out): on each face at its own slope
+            double main = FramingWeight.SlopeFactor(b, lv), perSlope = framing / main;
+            IReadOnlyList<double> PsfAt(RoofRafter r, Point2 p)
+            {
+                var cover = zones.Where(z => z.X0 + Tol < p.X && p.X < z.X1 - Tol && z.Y0 + Tol < p.Y && p.Y < z.Y1 - Tol).ToList();
+                var q = cover.Count == 0 ? raw : new AreaLoad { Dead = cover.Max(z => z.Load.Dead), Live = cover.Max(z => z.Load.Live), RoofLive = cover.Max(z => z.Load.RoofLive), Snow = cover.Max(z => z.Load.Snow) };
+                double k = 1 / Math.Cos(r.SlopeDeg * Math.PI / 180);
+                return new[] { (q.Dead + perSlope) * k, q.Live, q.RoofLive, q.Snow, wind?.PressureAt?.Invoke(p.X, p.Y) ?? 0 };
+            }
+            st.Solve(5, m => RoofStatics.AreaLoads(m, 5, PsfAt));
+            result.Roof = st;
+            foreach (var n in st.Notes) result.Notes.Add($"{lv.Name}, the roof: {n}");
+            PointLoad Of(double[] p) => new PointLoad { Dead = p[0], Live = p[1], RoofLive = p[2], Snow = p[3], Wind = p[4] };
+            string NameOf(string id) => st.Members.FirstOrDefault(m => m.Id == id) is RoofMember rm ? $"{rm.Kind} {rm.Id}" : id;
+            var carried = new PointLoad();
+            foreach (var g in st.Landings)
+            {
+                var load = Of(g.P);
+                carried = carried + load;
+                var line = g.Kind == RoofTargetKind.Column ? null : lines.FirstOrDefault(l => l.Id == g.On);
+                if (line != null && g.Width > Tol && line.Length > Tol)
+                {
+                    // its strip's width along the wall or beam, centred on the rafter, kept on it
+                    double len = line.Length, c = Along(line, g.Where), w = Math.Min(g.Width, len), a = c - w / 2, e = c + w / 2;
+                    if (a < 0) { e -= a; a = 0; }
+                    if (e > len) { a -= e - len; e = len; }
+                    a = Math.Max(0, a);
+                    var plf = load.Times(1 / (e - a));
+                    var step = LoadProfile.Uniform(a, e, new LineLoad { Dead = plf.Dead, Live = plf.Live, RoofLive = plf.RoofLive, Snow = plf.Snow, Wind = plf.Wind });
+                    profiles[g.On] = profiles.TryGetValue(g.On, out var had) ? had.Plus(step) : step;
+                }
+                else
+                {
+                    landings.Add(new Landing { Target = g.On, Where = g.Where, Load = load, From = NameOf(g.From), Source = lv.Id });
+                    result.RoofPoints.Add(new ConcentratedLoad { Where = g.Where, Load = load, From = NameOf(g.From), Source = g.On });
+                }
+            }
+            // each face's loads as applied, where they act (the roof's free body), and the roof's account
+            var applied = new PointLoad();
+            foreach (var f in st.Applied().GroupBy(x => x.face))
+            {
+                var pl = new PlateLoad { LevelId = lv.Id, Framing = f.Key.Name, Area = f.Key.Area };
+                foreach (var (_, at, p) in f)
+                {
+                    var t = Of(p);
+                    pl.Total = pl.Total + t; pl.MomentX = pl.MomentX + t.Times(at.X); pl.MomentY = pl.MomentY + t.Times(at.Y);
+                }
+                applied = applied + pl.Total;
+                result.PlateLoads.Add(pl);
+            }
+            double off = 0;
+            foreach (var t in new[] { LoadType.Dead, LoadType.Live, LoadType.RoofLive, LoadType.Snow, LoadType.Wind })
+            {
+                double ap = applied.Of(t), ca = carried.Of(t);
+                if (Math.Abs(ap) > 1e-9 && Math.Abs((ap - ca) / ap) > Math.Abs(off)) off = (ap - ca) / ap;
+            }
+            var ac = new AreaCheck { LevelId = lv.Id, Framing = "rafters, hips and valleys", Area = frame.Faces.Sum(x => x.Area), Applied = applied, Carried = carried, Off = off };
+            if (!ac.Ok) result.Notes.Add($"{lv.Name}: {ac}. Draw the wall or beam that carries it.");
+            result.AreaChecks.Add(ac);
         }
 
         /// <summary>
@@ -1023,9 +1123,11 @@ namespace LoadManager
             {
                 var plan = b.RoofPlan();
                 if (plan.IsEmpty) return list;
+                // a sectioned roof (hips, valleys, wings, dormers): its rafters carry it by its own statics (SectionedRoof), no plate
+                bool sectioned = RoofFrame.IsSectioned(b);
                 // rafters or trusses run across the ridge
                 var span = b.EffectiveRidge() == RidgeAxis.WestEast ? SpanDirection.SouthNorth : SpanDirection.WestEast;
-                list.Add(new Plate { Region = Region.Of(new[] { Grow(plan) }), Span = span, Overhang = o, Wind = wind, IsRoof = true, Spacing = (b.Defaults?.RafterSpacing ?? 0) / 12 });
+                if (!sectioned) list.Add(new Plate { Region = Region.Of(new[] { Grow(plan) }), Span = span, Overhang = o, Wind = wind, IsRoof = true, Spacing = (b.Defaults?.RafterSpacing ?? 0) / 12 });
                 // the ceiling (owner 2026-11-12): the roof level's diaphragm at the wall tops, separate from the roof above, its
                 // framing areas the ceiling joists, laid out as a floor's (no eaves), loaded by the ceiling entry; none when turned
                 // off (a vault) or not entered
