@@ -194,18 +194,24 @@ namespace LoadManager.App
             };
             side.Children.Add(pick);
             var pairs = ConnectionBalance.Run(B, lateral).ShearPairs;
-            var forces = ConnectionBalance.DiaphragmForces(wind, pairs, c);
-            var rows = new List<string[]> { new[] { "", "", "Fx (lb)", "Fy (lb)", "Taken by" } };
-            rows.AddRange(forces.Select(f => new[] { f.External ? "E" : "I", f.From, $"{f.Fx:+#,0;-#,0;0}", $"{f.Fy:+#,0;-#,0;0}", f.Connector ?? "" }));
-            side.Children.Add(Mini(rows, new double[] { 16, 70, 0, 0, 0 }));
-            var (fx, fy, mz, scale, mScale) = BuildingModel.Model.ShearPairs.Balance(wind, pairs, c);
-            double fTol = Math.Max(1.0, 0.005 * scale), mTol = Math.Max(10.0, 0.005 * mScale);
-            bool ok = Math.Abs(fx) <= fTol && Math.Abs(fy) <= fTol && !(mz is double m0 && Math.Abs(m0) > mTol);
-            side.Children.Add(Para($"ΣFx = {fx:+#,0;-#,0;0} lb, ΣFy = {fy:+#,0;-#,0;0} lb" +
-                                   (mz is double m ? $", ΣMz = {m:+#,0;-#,0;0} lb·ft about the wind's point (of {mScale:N0})" : " (ΣMz not checked: the flexible case puts the wind at no known point)") +
-                                   (ok ? ": in equilibrium." : ": not in equilibrium."), bold: true));
-            string every = ConnectionBalance.DiaphragmOutOfBalance(wind, pairs);
-            side.Children.Add(Para(every == null ? $"It balances in every one of the {cases.Count} cases." : $"Out of balance: {every}.", true));
+            // a level of diaphragms at different heights: each its own diaphragm, its own free body (owner 2026-11-13)
+            var all = lateral.Diaphragms.Where(d => d.LevelId == levelId).ToList();
+            foreach (var one in all)
+            {
+                if (all.Count > 1) side.Children.Add(Para($"Diaphragm {string.Join(", ", one.Diaphragms ?? new List<string>())}", bold: true));
+                var forces = ConnectionBalance.DiaphragmForces(one, pairs, c);
+                var rows = new List<string[]> { new[] { "", "", "Fx (lb)", "Fy (lb)", "Taken by" } };
+                rows.AddRange(forces.Select(f => new[] { f.External ? "E" : "I", f.From, $"{f.Fx:+#,0;-#,0;0}", $"{f.Fy:+#,0;-#,0;0}", f.Connector ?? "" }));
+                side.Children.Add(Mini(rows, new double[] { 16, 70, 0, 0, 0 }));
+                var (fx, fy, mz, scale, mScale) = BuildingModel.Model.ShearPairs.Balance(one, pairs, c);
+                double fTol = Math.Max(1.0, 0.005 * scale), mTol = Math.Max(10.0, 0.005 * mScale);
+                bool ok = Math.Abs(fx) <= fTol && Math.Abs(fy) <= fTol && !(mz is double m0 && Math.Abs(m0) > mTol);
+                side.Children.Add(Para($"ΣFx = {fx:+#,0;-#,0;0} lb, ΣFy = {fy:+#,0;-#,0;0} lb" +
+                                       (mz is double m ? $", ΣMz = {m:+#,0;-#,0;0} lb·ft about the wind's point (of {mScale:N0})" : " (ΣMz not checked: the flexible case puts the wind at no known point)") +
+                                       (ok ? ": in equilibrium." : ": not in equilibrium."), bold: true));
+                string every = ConnectionBalance.DiaphragmOutOfBalance(one, pairs);
+                side.Children.Add(Para(every == null ? $"It balances in every one of the {cases.Count} cases." : $"Out of balance: {every}.", true));
+            }
             side.Children.Add(Para("W at strength level, + east and north. E: the level's own wind (at its centre of mass; the torsion in the rigid cases). " +
                                    "I: where it is cut from the walls: each wall under it pushing back at its top (the boundary nailing), each wall above pushing on it at its sill. " +
                                    "Each is half of a pair: the wall has the same force the other way. The plan draws this case.", true));

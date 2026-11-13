@@ -89,12 +89,17 @@ namespace LoadManager
 
             // every diaphragm: its own wind, the walls under it pushing back at their tops, those above pushing on it at their sills
             r.ShearPairs = BuildingModel.Model.ShearPairs.Of(b, lateral, WoodFraming.Connections.ConnectionsSection.Describer(b, connections));
+            // (a level of diaphragms at different heights: each its own free body; the level balanced only when each one is)
+            var failed = new HashSet<string>();
             foreach (var d in lateral.Diaphragms ?? new List<DiaphragmWind>())
             {
                 string why = DiaphragmOutOfBalance(d, r.ShearPairs);
-                if (why == null) { r.DiaphragmsBalanced.Add(d.LevelId); continue; }
-                r.Problems.Add(new FoundationProblem { Id = d.LevelId, Message = $"The {b.Level(d.LevelId)?.Name ?? d.LevelId} diaphragm does not balance the wind: {why}." });
+                if (why == null) continue;
+                failed.Add(d.LevelId);
+                r.Problems.Add(new FoundationProblem { Id = d.LevelId, Message = $"The {d.Name(b)} diaphragm does not balance the wind: {why}." });
             }
+            foreach (var id in (lateral.Diaphragms ?? new List<DiaphragmWind>()).Select(d => d.LevelId).Distinct())
+                if (!failed.Contains(id)) r.DiaphragmsBalanced.Add(id);
             return r;
         }
 
@@ -127,7 +132,7 @@ namespace LoadManager
             if (d == null) return list;
             list.Add(new DiaphragmForce { From = "the wind on it", Connector = d.MzOf(windCase) is double m ? $"at ({d.X:0.##}, {d.Y:0.##}) ft, Mz {m:+#,0;-#,0;0} lb·ft" : $"at ({d.X:0.##}, {d.Y:0.##}) ft",
                                           Fx = d.FxOf(windCase), Fy = d.FyOf(windCase), External = true });
-            foreach (var p in (pairs ?? Enumerable.Empty<ShearPair>()).Where(p => p.LevelId == d.LevelId && !p.OnFoundation).OrderBy(p => p.WallId).ThenBy(p => p.AtTop))
+            foreach (var p in (pairs ?? Enumerable.Empty<ShearPair>()).Where(p => BuildingModel.Model.ShearPairs.On(d, p)).OrderBy(p => p.WallId).ThenBy(p => p.AtTop))
             {
                 double f = p.OnOtherIn(windCase);
                 list.Add(new DiaphragmForce { From = p.From, WallId = p.WallId, Connector = p.Connector, Fx = f * p.Dir.X, Fy = f * p.Dir.Y });
