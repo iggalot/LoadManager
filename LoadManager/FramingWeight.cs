@@ -36,6 +36,14 @@ namespace LoadManager
             catch (ArgumentException) { return 0; }
         }
 
+        /// <summary>A beam's own weight (plf) by its size (<see cref="Beam.Size"/>, plies and all); 0 when it is not sized.</summary>
+        public static double BeamPlf(Building b, Beam m)
+        {
+            if (string.IsNullOrEmpty(m?.Size)) return 0;
+            try { return SpeciesInfo.WeightPlf(SpeciesOf(b), m.Size); }
+            catch (ArgumentException) { return 0; }
+        }
+
         /// <summary>The level's framing over its floor (psf): a joist's weight over the spacing.</summary>
         public static double PsfOn(Building b, Level lv)
         {

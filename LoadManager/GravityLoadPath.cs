@@ -90,6 +90,8 @@ namespace LoadManager
         public string BeamId { get; set; }
         public string LevelId { get; set; }
         public double Span { get; set; }
+        /// <summary>Its own weight (plf, dead, over its length: owner 2026-11-12, the framing's weight always); 0 when it is not sized.</summary>
+        public double OwnPlf { get; set; }
         /// <summary>Its share of the level's floor or roof (plf, the most along it: for the tables).</summary>
         public LineLoad FromLevel { get; set; } = new LineLoad();
         /// <summary>
@@ -525,7 +527,7 @@ namespace LoadManager
                 foreach (var m in order)
                 {
                     var me = lines.First(l => l.IsBeam && l.Id == m.Id);
-                    var r = new BeamLoad { BeamId = m.Id, LevelId = lv.Id, Span = me.Length };
+                    var r = new BeamLoad { BeamId = m.Id, LevelId = lv.Id, Span = me.Length, OwnPlf = FramingWeight.BeamPlf(b, m) };
                     result.Beams[m.Id] = r;
                     if (me.Dir == WallDirection.NotOrthogonal) r.Notes.Add("Not square to the plan: the floor or roof on it is not found (only what stands or lands on it).");
                     else
@@ -875,6 +877,7 @@ namespace LoadManager
                 var v = Kinds(p.Load);
                 for (int k = 0; k < 5; k++) if (v[k] != 0) sets[k].Points.Add((Math.Max(0, Math.Min(L, p.At)), v[k]));
             }
+            if (r.OwnPlf > 0) sets[0].Spread.Add((0, L, r.OwnPlf));
             var R = BeamStatics.Reactions(L, r.Supports.Select(x => x.At).ToList(), sets);
             r.Stands = R != null;
             if (R == null) return;

@@ -224,10 +224,11 @@ namespace LoadManager.App
             string none = loadPath == null || !loadPath.Calculated
                 ? "Not checked: the load path is not calculated (the model has errors: see the red bar)." : null;
             var areas = none == null ? WoodFraming.JoistCheck.Run(B, LoadSection.Read(B), loadPath, windCases, cladding) : new List<WoodFraming.JoistAreaResult>();
+            var beams = none == null ? WoodFraming.BeamCheck.Run(B, LoadSection.Read(B), loadPath) : new List<WoodFraming.BeamResult>();
             new Window
             {
-                Title = "Joists and rafters", Width = 1250, Height = 860, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Content = WoodFraming.Wpf.JoistCheckView.Build(areas, none),
+                Title = "Joists, rafters and beams", Width = 1250, Height = 860, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Content = WoodFraming.Wpf.JoistCheckView.Build(areas, beams, none),
             }.Show();
         }
 
