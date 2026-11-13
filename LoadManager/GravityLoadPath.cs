@@ -428,6 +428,9 @@ namespace LoadManager
                 }
                 var bearing = b.Walls.Where(w => w.Direction != WallDirection.NotOrthogonal && b.LevelsAlong(w).Any(x => x.Id == lv.Id)).ToList();
                 var beams = b.Beams.Where(m => m.LevelId == lv.Id).ToList();
+                // a vaulted gable's ridge beam (owner 2026-11-12): a beam of the roof's along the ridge, the rafters' upper ends on it
+                var ridgeBeam = roof != null && lv.Id == roof.Id ? b.RidgeBeam() : null;
+                if (ridgeBeam != null) beams.Add(ridgeBeam);
                 // the columns under this level: base below it, top at or above it
                 var columns = b.Columns.Where(c => Elev(c.BaseLevelId) < lv.Elevation - Tol && Elev(c.TopLevelId) >= lv.Elevation - Tol).ToList();
                 var lines = bearing.Select(w => new Line { Id = w.Id, Start = w.Start, End = w.End, Dir = w.Direction })
