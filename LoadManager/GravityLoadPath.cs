@@ -571,7 +571,7 @@ namespace LoadManager
                         double la = Dist(a.Start, a.End);
                         var wa = a;
                         var part = ar.Profile.Moved(x => Along(me, la < 1e-9 ? wa.Start : new Point2(wa.Start.X + (wa.End.X - wa.Start.X) * x / la, wa.Start.Y + (wa.End.Y - wa.Start.Y) * x / la)), o0, o1)
-                                     .Plus(LoadProfile.Uniform(o0, o1, new LineLoad { Dead = s.WallDead * (b.WallTopAt(a, aUp) - lv.Elevation) }));
+                                     .Plus(LoadProfile.Uniform(o0, o1, new LineLoad { Dead = s.WallDead * (b.WallTopAt(a, aUp) - b.WallBaseAt(a, lv)) }));
                         foreach (var st in part.Steps)
                             r.Partials.Add(new PartialLoad { From = a.Id, A = st.A, B = st.B, Load = st.Load });
                     }
@@ -631,8 +631,8 @@ namespace LoadManager
                     {
                         if (result.TryGetValue(Key(w.Id, up.Id), out var cont))
                         {
-                            r.FromAbove = cont.Load + new LineLoad { Dead = s.WallDead * (b.WallTopAt(w, up) - lv.Elevation) };
-                            aboveProfile = cont.Profile.Plus(LoadProfile.Uniform(0, len, new LineLoad { Dead = s.WallDead * (b.WallTopAt(w, up) - lv.Elevation) }));
+                            r.FromAbove = cont.Load + new LineLoad { Dead = s.WallDead * (b.WallTopAt(w, up) - b.WallBaseAt(w, lv)) };
+                            aboveProfile = cont.Profile.Plus(LoadProfile.Uniform(0, len, new LineLoad { Dead = s.WallDead * (b.WallTopAt(w, up) - b.WallBaseAt(w, lv)) }));
                             r.Points.AddRange(cont.Points.Select(p => new ConcentratedLoad { Where = p.Where, Load = p.Load, From = p.From }));
                         }
                         r.Above.Add(w.Id + " (its story above)");
@@ -643,13 +643,13 @@ namespace LoadManager
                         {
                             var aUp = b.LevelsAlong(a).FirstOrDefault();
                             if (aUp == null || !result.TryGetValue(Key(a.Id, aUp.Id), out var ar)) continue;
-                            r.FromAbove = Most(r.Above.Count == 0 ? null : r.FromAbove, ar.Load + new LineLoad { Dead = s.WallDead * (b.WallTopAt(a, aUp) - lv.Elevation) });
+                            r.FromAbove = Most(r.Above.Count == 0 ? null : r.FromAbove, ar.Load + new LineLoad { Dead = s.WallDead * (b.WallTopAt(a, aUp) - b.WallBaseAt(a, lv)) });
                             // its profile, onto this wall where they overlap, with its own weight there
                             var (o0, o1) = OverlapAlong(me, a.Start, a.End, a.Direction);
                             double la = Dist(a.Start, a.End);
                             var wa = a;
                             var part = ar.Profile.Moved(x => Along(me, la < 1e-9 ? wa.Start : new Point2(wa.Start.X + (wa.End.X - wa.Start.X) * x / la, wa.Start.Y + (wa.End.Y - wa.Start.Y) * x / la)), o0, o1)
-                                         .Plus(LoadProfile.Uniform(o0, o1, new LineLoad { Dead = s.WallDead * (b.WallTopAt(a, aUp) - lv.Elevation) }));
+                                         .Plus(LoadProfile.Uniform(o0, o1, new LineLoad { Dead = s.WallDead * (b.WallTopAt(a, aUp) - b.WallBaseAt(a, lv)) }));
                             aboveProfile = aboveProfile.Combine(part, Most);
                             r.AboveParts[a.Id] = part;
                             r.Above.Add(a.Id);
@@ -821,7 +821,7 @@ namespace LoadManager
                 var aUp = b.LevelsAlong(a).FirstOrDefault();
                 if (aUp == null || !result.TryGetValue(Key(a.Id, aUp.Id), out var ar)) continue;
                 double la = Dist(a.Start, a.End);
-                var baseLoad = ar.Profile.Plus(LoadProfile.Uniform(0, la, new LineLoad { Dead = s.WallDead * (b.WallTopAt(a, aUp) - lv.Elevation) }));
+                var baseLoad = ar.Profile.Plus(LoadProfile.Uniform(0, la, new LineLoad { Dead = s.WallDead * (b.WallTopAt(a, aUp) - b.WallBaseAt(a, lv)) }));
                 var bare = new LoadProfile();
                 double at = 0;
                 foreach (var (_, u0, u1) in FreeBody.Under(b, a).OrderBy(u => u.a))

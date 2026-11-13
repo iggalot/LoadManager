@@ -9,7 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace LoadManager.Tests
 {
     /// <summary>
-    /// Each roof section its own wall top (owner 2026-11-13, <see cref="WallTops"/>): an L whose wing's plate is 1 ft lower. The
+    /// Each diaphragm at its own height (owner 2026-11-13, <see cref="WallTops"/>): an L whose wing's ceiling is 1 ft lower. The
     /// wing's wall is 8 ft high, so its own weight is 10 psf × 8 ft = 80 plf and its free body runs 0 to 8 ft; the main block's
     /// wall keeps 9 ft (90 plf).
     /// </summary>
@@ -17,13 +17,13 @@ namespace LoadManager.Tests
     public class WallTopTests
     {
         [TestMethod]
-        public void TheWingsPlateLower_ItsWallsWeightOverItsOwnHeight()
+        public void TheWingsCeilingLower_ItsWallsWeightOverItsOwnHeight()
         {
             var b = Building.New();
             var g = b.Ground;
             var top = b.AddLevel("Level 2", 9);
             b.AddDiaphragm(top, new Rect2(0, 0, 56, 28));
-            b.AddDiaphragm(top, new Rect2(32, 28, 56, 52));
+            b.AddDiaphragm(top, new Rect2(32, 28, 56, 52)).Offset = -1;   // its ceiling 1 ft lower
             var south = b.AddWall(g, top, 0, 0, 56, 0);
             var wing = b.AddWall(g, top, 32, 52, 56, 52);
             b.Roof = new Roof
@@ -32,7 +32,7 @@ namespace LoadManager.Tests
                 Sections = new List<RoofSection>
                 {
                     new RoofSection { Name = "main", Walls = new Rect2(0, 0, 56, 28), Shape = RoofShape.Hip, Ridge = RidgeAxis.WestEast },
-                    new RoofSection { Name = "wing", Walls = new Rect2(32, 28, 56, 52), Shape = RoofShape.Gable, Ridge = RidgeAxis.SouthNorth, EaveRise = -1 },
+                    new RoofSection { Name = "wing", Walls = new Rect2(32, 28, 56, 52), Shape = RoofShape.Gable, Ridge = RidgeAxis.SouthNorth },
                 },
             };
             var s = new LoadSection { WallDead = 10 };

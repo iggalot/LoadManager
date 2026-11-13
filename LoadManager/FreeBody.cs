@@ -478,7 +478,7 @@ namespace LoadManager
         {
             switch (b?.Find(id))
             {
-                case Wall w: return New(w.Id, "wall", w.Start, w.End, Elev(b, w.BaseLevelId), b.WallTopElevation(w));
+                case Wall w: return New(w.Id, "wall", w.Start, w.End, b.WallBaseElevation(w), b.WallTopElevation(w));
                 case Beam m: return New(m.Id, "beam", m.Start, m.End, Elev(b, m.LevelId), Elev(b, m.LevelId));
                 case Column c: return New(c.Id, "column", c.At, c.At, Elev(b, c.BaseLevelId), Elev(b, c.TopLevelId));
                 default: return null;
@@ -788,7 +788,7 @@ namespace LoadManager
 
         private static FreeBody OfWall(Building b, LoadSection s, GravityLoadPath.Result path, Wall w)
         {
-            double zBase = Elev(b, w.BaseLevelId);
+            double zBase = b.WallBaseElevation(w);   // each diaphragm at its own height (WallTops)
             var fb = New(w.Id, "wall", w.Start, w.End, zBase, b.WallTopElevation(w));
             double len = fb.Length;
             var stories = b.LevelsAlong(w);
