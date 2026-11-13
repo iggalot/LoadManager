@@ -560,16 +560,34 @@ namespace LoadManager
             foreach (var d in (lateral?.Walls ?? new List<ShearWallDesign>()).Where(d => d.WallId == fb.Id && d.ShearOnTop != null && d.ShearOnTop.Count > 0))
             {
                 var lv = b.Level(d.LevelId);
-                var topPair = shearPairs.FirstOrDefault(p => p.AtTop && p.LevelId == d.LevelId);
-                var sillPair = topPair == null ? null : shearPairs.ElementAtOrDefault(shearPairs.IndexOf(topPair) + 1); // made in pairs: top, then sill
+                var tops = shearPairs.Where(p => p.AtTop && p.LevelId == d.LevelId).ToList();
+                var topPair = tops.FirstOrDefault();
+                var sillPair = shearPairs.FirstOrDefault(p => !p.AtTop && p.StoryLevelId == d.LevelId);
                 double bas = BaseOfStory(b, fb, lv);
-                // the shear acts at the top of its story, its design's height over the story's base
-                double z = d.HeightFt > 0 ? bas + d.HeightFt : lv?.Elevation ?? fb.Top;
-                fb.Shears.Add(new FreeBodyShear
+                if (d.ShearParts != null && d.ShearParts.Count > 1)
                 {
-                    Part = FreeBodyPart.External, What = $"The wind's shear from the {lv?.Name ?? "level"} diaphragm" + (topPair == null ? "" : $" ({topPair.Connector})"), Member = fb.Id, Z = z,
-                    Origin = fb.Start, Dir = dir, ByCase = d.ShearOnTop.ToDictionary(kv => kv.Key, kv => sign * kv.Value),
-                });
+                    // under diaphragms at different heights: each one's shear at its own plate (owner 2026-11-13: each its own diaphragm)
+                    foreach (var part in d.ShearParts)
+                    {
+                        var pp = tops.FirstOrDefault(p => Math.Abs(p.HeightFt - part.HeightFt) < 1e-6);
+                        fb.Shears.Add(new FreeBodyShear
+                        {
+                            Part = FreeBodyPart.External, Member = fb.Id, Z = bas + part.HeightFt, Origin = fb.Start, Dir = dir,
+                            What = $"The wind's shear from the {lv?.Name ?? "level"} diaphragm {string.Join(", ", part.Diaphragms ?? new List<string>())} at {part.HeightFt:0.##} ft" + (pp == null ? "" : $" ({pp.Connector})"),
+                            ByCase = (part.ByCase ?? new Dictionary<string, double>()).ToDictionary(kv => kv.Key, kv => sign * kv.Value),
+                        });
+                    }
+                }
+                else
+                {
+                    // the shear acts at the top of its story, its design's height over the story's base
+                    double z = d.HeightFt > 0 ? bas + d.HeightFt : lv?.Elevation ?? fb.Top;
+                    fb.Shears.Add(new FreeBodyShear
+                    {
+                        Part = FreeBodyPart.External, What = $"The wind's shear from the {lv?.Name ?? "level"} diaphragm" + (topPair == null ? "" : $" ({topPair.Connector})"), Member = fb.Id, Z = z,
+                        Origin = fb.Start, Dir = dir, ByCase = d.ShearOnTop.ToDictionary(kv => kv.Key, kv => sign * kv.Value),
+                    });
+                }
                 bool onGround = bas <= 1e-6;
                 fb.Shears.Add(new FreeBodyShear
                 {

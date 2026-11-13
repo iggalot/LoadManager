@@ -67,6 +67,43 @@ namespace LoadManager.Tests
             StringAssert.Contains(ConnectionBalance.Run(b, lat).Problems.Single().Message, "ΣFx = +500 lb in C");
         }
 
+        /// <summary>
+        /// A wall under diaphragms at different heights (owner 2026-11-13: each its own): 1000 lb from the main block's at 9 ft
+        /// and 500 lb from the wing's at 8 ft, M = 9000 + 4000 = 13,000 lb·ft, T = C = 13,000 / 20 = 650 lb. Each shear at its
+        /// own plate, it balances; all 1500 lb at 9 ft it would not (13,500).
+        /// </summary>
+        [TestMethod]
+        public void TheSharedWall_EachDiaphragmsShearAtItsPlate_Balances_ByHand()
+        {
+            var b = Building.New("Step");
+            var l2 = b.AddLevel("Level 2", 9);
+            var w = b.AddWall(b.Ground, l2, 0, 0, 20.375, 0);
+            var lat = new LateralSection();
+            foreach (bool west in new[] { true, false })
+                lat.Holdowns.Add(new StoryHoldown
+                {
+                    From = $"{w.Id} {(west ? "west" : "east")} end", WallId = w.Id, X = west ? 0.25 : 20.125, Y = 0, CompressionX = west ? 0.125 : 20.25, CompressionY = 0,
+                    LevelId = l2.Id, OntoLevelId = b.Ground.Id, Onto = "the foundation", Connector = "HDU2", Up = new Dictionary<string, double> { ["C"] = west ? 650 : -650 },
+                });
+            lat.Walls.Add(new ShearWallDesign
+            {
+                WallId = w.Id, LevelId = l2.Id, HeightFt = 9, ShearOnTop = new Dictionary<string, double> { ["C"] = 1500 },
+                ShearParts = new List<ShearPart>
+                {
+                    new ShearPart { Diaphragms = new List<string> { "D1" }, HeightFt = 9, ByCase = new Dictionary<string, double> { ["C"] = 1000 } },
+                    new ShearPart { Diaphragms = new List<string> { "D2" }, HeightFt = 8, ByCase = new Dictionary<string, double> { ["C"] = 500 } },
+                },
+            });
+            var r = ConnectionBalance.Run(b, lat);
+            Assert.AreEqual(0, r.Problems.Count, string.Join("\n", r.Problems.Select(p => p.Message)));
+            CollectionAssert.Contains(r.Balanced, w.Id);
+            Assert.AreEqual(2, r.ShearPairs.Count(p => p.WallId == w.Id && p.AtTop), "a top pair for each diaphragm");
+            Assert.AreEqual(1, r.ShearPairs.Count(p => p.WallId == w.Id && p.PartWay), "the wing's into the wall's side");
+
+            lat.Walls[0].ShearParts = null; // all at 9 ft
+            Assert.IsFalse(ConnectionBalance.Run(b, lat).Balanced.Contains(w.Id));
+        }
+
         [TestMethod]
         public void TwoStories_EachWallBalances_ByHand()
         {
