@@ -639,7 +639,9 @@ namespace LoadManager.App
                 if (z.LevelId != lv.Id || !z.IsValid) continue;
                 var r = sketch.ScreenRect(new Rect2(z.X0, z.Y0, z.X1, z.Y1));
                 ctx.DrawRectangle(fill, selectedZones.Contains(i) ? edgeSel : edge, r);
-                sketch.Label(ctx, $"{z.Name}: {Loads(z.Load, "psf")}", new Point(r.Left + 6, r.Top + 12), ink, 10.5);
+                // its name a mark, its loads a value (Normal up; hovered at Critical): owner 2026-11-14, critical first
+                sketch.Label(ctx, z.Name, new Point(r.Left + 6, r.Top + 12), ink, 10.5, rank: LabelRank.Mark);
+                sketch.Label(ctx, Loads(z.Load, "psf"), new Point(r.Left + 6, r.Top + 12 + 15 * sketch.LabelScale), ink, 10, rank: LabelRank.Value);
             }
             if (zoneFrom != null)
             {
@@ -660,7 +662,7 @@ namespace LoadManager.App
                 double wide = text.Length * 5.4 * sketch.LabelScale;   // about: left of an upright wall (its name is on the right), over a level one
                 var at = across ? new Point(sp.X - 10 - wide, sp.Y - 6) : new Point(sp.X - wide / 2, sp.Y - 16 * sketch.LabelScale);
                 if (at.X < 4) at = new Point(sp.X + 10, sp.Y + 18 * sketch.LabelScale);   // no room on the left: under its name
-                sketch.Label(ctx, text, at, r.Entered ? hand : muted, 10);
+                sketch.Label(ctx, text, at, r.Entered ? hand : muted, 10, rank: LabelRank.Mark); // switched on (Wall loads): shown at Critical, as asked
             }
         }
     }

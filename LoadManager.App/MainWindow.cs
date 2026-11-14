@@ -54,6 +54,8 @@ namespace LoadManager.App
         // what the loads give (found again after every change)
         private GravityLoadPath.Result loadPath;
         private WindUplift uplift;
+        /// <summary>Each beam's check (WoodFraming's BeamCheck, the Joists window's), by its ID: drawn on the plan in its state (owner 2026-11-14).</summary>
+        private Dictionary<string, MemberHealth> beamHealth = new Dictionary<string, MemberHealth>();
         private FoundationAnalysis foundation;
         private LateralSection lateral;
         private DesignMethod method = DesignMethod.Asd;
@@ -202,6 +204,8 @@ namespace LoadManager.App
             sketch.PreviewKeyDown += (s, e) => { if (!(e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.None)) e.Handled = true; };
             // the footings' loads on the foundation's own plan only; above it, the level's diaphragm and the hold-downs (its free body when picked)
             sketch.DrawOver += (s, e) => { if (mode == Mode.Loads) DrawLoads(e.Context); else if (mode == Mode.Foundation && OnFoundationPlan) DrawFoundation(e.Context); };
+            // each beam in the suite's status language: red fails, amber close (0.90 up), green passes, red dashed NOT DESIGNED
+            sketch.HealthOf = id => beamHealth.TryGetValue(id, out var h) ? h : null;
             sketch.ActiveLevelChanged += (s, e) =>
             {
                 if (mode == Mode.Loads) loadsLevelId = sketch.ActiveLevel?.Id;
@@ -563,6 +567,7 @@ namespace LoadManager.App
             string forced = WoodFraming.RidgeForcing.Apply(B, s);
             if (forced != null) Log.Warning("Roof", "The roof: " + forced, null);
             foundation = FoundationCheck.Analyze(B, s, windCases, cladding, lateral, method, out loadPath, out uplift, ref why); // the hub's check runs the same
+            beamHealth = BeamHealth(s);
             if (why != windWhy) { windWhy = why; Log.Warning("Wind", windWhy, null); }
             FoundationScales();
             // the same combination by name after a change (the list changes with the method and the loads); else the envelope
@@ -581,6 +586,35 @@ namespace LoadManager.App
                             $"Line loads are rows of light arrows, their tails joined ({1.6 * lineDepthFt:0.#} ft tall for {maxLine:N0} plf); point loads are single full-colour arrows ({2.2 * Math.Max(4, lineDepthFt * 2):0} ft long for {maxPoint:N0} lb). The numbers are on the Foundation plan.";
             if (view3D.Visibility == Visibility.Visible) view3D.Show(B);
         }
+
+        /// <summary>
+        /// Each beam's state for the plan, from the same check as the Joists window (WoodFraming's BeamCheck): NOT DESIGNED
+        /// (not sized, or its ties), fails (with why), else its governing ratio. None when the load path is not calculated: the
+        /// red bar says why, and nothing is drawn as if it passed.
+        /// </summary>
+        private Dictionary<string, MemberHealth> BeamHealth(LoadSection s)
+        {
+            var map = new Dictionary<string, MemberHealth>();
+            if (loadPath == null || !loadPath.Calculated) return map;
+            try
+            {
+                foreach (var r in WoodFraming.BeamCheck.Run(B, s, loadPath, uplift, lateral))
+                {
+                    if (r.BeamId == null) continue;
+                    var h = r.NotDesigned || r.TiesNotDesigned ? MemberHealth.NotDesigned(r.Kind)
+                          : r.Fails != null || r.Design == null ? MemberHealth.Failing(r.Kind)
+                          : MemberHealth.Of(r.Design.Ratio, r.Kind);
+                    if (!map.TryGetValue(r.BeamId, out var had) || Worse(h, had)) map[r.BeamId] = h; // a beam on two levels: its worst
+                }
+            }
+            catch (Exception ex) { Log.Warning("Beams", "The beams could not be checked for the plan.", ex); }
+            return map;
+        }
+
+        private static bool Worse(MemberHealth a, MemberHealth b) =>
+            Rank(a.State) != Rank(b.State) ? Rank(a.State) > Rank(b.State) : (double.IsNaN(a.Ratio) ? 0 : a.Ratio) > (double.IsNaN(b.Ratio) ? 0 : b.Ratio);
+
+        private static int Rank(Health h) => h == Health.NotDesigned ? 4 : h == Health.Fails ? 3 : h == Health.Close ? 2 : h == Health.Passes ? 1 : 0;
 
         // ------------------------------------------------------------------ modes and levels
 

@@ -336,13 +336,13 @@ namespace LoadManager.App
                 if (top != null)
                 {
                     var at = P((top.A + top.B) / 2, top.Envelope.Max * k + 0.3);
-                    sketch.Label(ctx, $"{top.Envelope.Max:N0} plf", new Point(at.X - 18, at.Y - 7), downInk, 9.5);
+                    sketch.Label(ctx, $"{top.Envelope.Max:N0} plf", new Point(at.X - 18, at.Y - 7), downInk, 9.5, rank: LabelRank.Value);
                 }
                 var low = w.Segments.OrderBy(s => s.Envelope.Min).FirstOrDefault();
                 if (low != null && low.Envelope.Lifts)
                 {
                     var at = P((low.A + low.B) / 2, low.Envelope.Min * k - 0.3);
-                    sketch.Label(ctx, $"{low.Envelope.Min:N0} plf", new Point(at.X - 18, at.Y - 7), upInk, 9.5, bold: true);
+                    sketch.Label(ctx, $"{low.Envelope.Min:N0} plf", new Point(at.X - 18, at.Y - 7), upInk, 9.5, bold: true, rank: LabelRank.Value);
                 }
                 if (w.Id == selectedWall) ctx.DrawLine(sel, sketch.ToScreen(w.Start), sketch.ToScreen(w.End));
             }
@@ -357,7 +357,7 @@ namespace LoadManager.App
                 var pen = new Pen(e.Lifts ? upInk : downInk, ReferenceEquals(p, selectedPoint) ? 3 : 1.4);
                 if (p.HasLateral) ctx.DrawRectangle(fill, pen, new Rect(c.X - r, c.Y - r, 2 * r, 2 * r));
                 else ctx.DrawEllipse(fill, pen, c, r, r);
-                sketch.Label(ctx, $"{p.From}: {e.Max:N0}" + (e.Lifts ? $" / {e.Min:N0}" : "") + " lb", new Point(c.X + r + 3, c.Y + r - 2), e.Lifts ? upInk : downInk, 9.5);
+                sketch.Label(ctx, $"{p.From}: {e.Max:N0}" + (e.Lifts ? $" / {e.Min:N0}" : "") + " lb", new Point(c.X + r + 3, c.Y + r - 2), e.Lifts ? upInk : downInk, 9.5, rank: LabelRank.Value);
             }
         }
 
