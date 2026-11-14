@@ -637,8 +637,17 @@ namespace LoadManager.App
                 var t = Ui.Toggle("", l.Short, tip, (s, e) => sketch.ShowLevel(id));
                 t.MinWidth = 28;
                 System.Windows.Automation.AutomationProperties.SetName(t, fdn && l == lowest ? "Foundation" : l.Name);
-                t.IsChecked = sketch.ActiveLevel?.Id == id;
+                t.IsChecked = sketch.ActiveLevel?.Id == id && !sketch.RoofPlan;
                 levelBar.Children.Add(t);
+            }
+            // R: the roof's own plan, its framing over the top level's plates (owner 2026-11-13: every building has G and R)
+            if (roof != null)
+            {
+                var r = Ui.Toggle("", RoofQueries.RoofPlanId, BuildingModel.Sketch.SketchView.RoofPlanTip(B), (s, e) => sketch.ShowLevel(RoofQueries.RoofPlanId));
+                r.MinWidth = 28;
+                System.Windows.Automation.AutomationProperties.SetName(r, "Roof");
+                r.IsChecked = sketch.RoofPlan;
+                levelBar.Children.Add(r);
             }
         }
 
