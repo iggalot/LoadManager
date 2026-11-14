@@ -725,6 +725,7 @@ namespace LoadManager
             if (frame.NotLaidOut != null) { result.Notes.Add($"{lv.Name}: the roof's framing is not laid out ({frame.NotLaidOut}): its loads are not traced down."); return; }
             var st = RoofStatics.Of(b, lv, frame);
             var psfAt = SectionedRoofPsf(b, s, lv, new[] { wind });
+            st.DormerWallWeights(s?.WallDead ?? 0);   // the dormers' walls' own weight (owner 2026-11-14)
             st.Solve(5, m => RoofStatics.AreaLoads(m, 5, psfAt));
             result.Roof = st;
             foreach (var n in st.Notes) result.Notes.Add($"{lv.Name}, the roof: {n}");
