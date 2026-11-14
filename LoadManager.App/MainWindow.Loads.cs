@@ -265,7 +265,7 @@ namespace LoadManager.App
             if (loadPath != null)
                 all.AddRange(loadPath.AreaChecks.Where(x => !x.Ok).Select(x => new BuildingModel.Checks.ModelIssue
                 {
-                    Severity = BuildingModel.Checks.Severity.Error, Code = "AreaNotCarried", LevelId = x.LevelId,
+                    Severity = BuildingModel.Checks.Severity.Error, Code = "AreaNotCarried", LevelId = x.LevelId, FixIn = BuildingModel.Checks.SuiteApps.Building, // the wall or beam is drawn there
                     Ids = x.Diaphragm == null ? new List<string>() : new List<string> { x.Diaphragm },
                     Message = $"{B.Level(x.LevelId)?.Name}: {x}. Draw the wall or beam that carries it.",
                 }));
@@ -280,7 +280,7 @@ namespace LoadManager.App
                 $"The building model has {errors.Count} error{(errors.Count == 1 ? "" : "s")}: nothing is calculated (no loads, no foundation) until " +
                 $"{(errors.Count == 1 ? "it is" : "they are")} fixed in the Building Model. Click an error (in the side panel, or the red issues button at the top right) to see it on the plan.";
             side.Children.Add(Para("The building model is not valid", bold: true));
-            var list = new IssueList(sketch) { Margin = new Thickness(0, 0, 0, 12) };
+            var list = new IssueList(sketch) { Margin = new Thickness(0, 0, 0, 12), Here = BuildingModel.Checks.SuiteApps.Loads, FixElsewhere = issuesButton.FixElsewhere };
             list.Show(errors);
             list.Picked += (s, i) => { UpdateLevelBar(); Say($"Shown on the plan: {string.Join(", ", i.Ids)} ({B.Level(i.LevelId)?.Name})."); };
             side.Children.Add(list);

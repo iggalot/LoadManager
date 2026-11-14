@@ -128,6 +128,9 @@ namespace LoadManager.App
             var tabs = new StackPanel { Orientation = Orientation.Horizontal };
             tabs.Children.Add(loadsTab); tabs.Children.Add(foundationTab); tabs.Children.Add(tab3D);
             issuesButton.Picking += (s, i) => { if (mode == Mode.Foundation3D) SetMode(Mode.Loads); }; // the plan first
+            // an issue the Building Model fixes: "Fix in the Building Model ↗" opens it at the member (UI audit A6, owner 2026-11-14)
+            issuesButton.Here = BuildingModel.Checks.SuiteApps.Loads;
+            issuesButton.FixElsewhere = i => { if (i?.FixIn == BuildingModel.Checks.SuiteApps.Building) EditBuildingAt(i.Ids.FirstOrDefault()); };
             issuesButton.Picked += (s, i) => { UpdateLevelBar(); Say($"Shown on the plan: {string.Join(", ", i.Ids)} ({B.Level(i.LevelId)?.Name})."); };
             DockPanel.SetDock(issuesButton, Dock.Right);
             bar.Children.Add(issuesButton);
@@ -328,7 +331,10 @@ namespace LoadManager.App
         /// place the building is drawn. This window waits while it is open and reads the building again when it closes (and each
         /// time it saves: the file is watched).
         /// </summary>
-        private void EditBuilding()
+        private void EditBuilding() => EditBuildingAt(null);
+
+        /// <summary>Edit building at a member (an issue's "Fix in the Building Model": --select, as the hub does).</summary>
+        private void EditBuildingAt(string select)
         {
             if (string.IsNullOrEmpty(path)) { Say("Open a project first (File > Open project)."); return; }
             if (viewOnly) { Say(ViewOnlyMessage); return; }
@@ -341,7 +347,7 @@ namespace LoadManager.App
             if (Dirty && !Save()) return;
             try
             {
-                editor = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(EditorPath, "\"" + path + "\"") { UseShellExecute = false });
+                editor = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(EditorPath, "\"" + path + "\"" + (string.IsNullOrEmpty(select) ? "" : " --select " + select)) { UseShellExecute = false });
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception || ex is InvalidOperationException)
             {
