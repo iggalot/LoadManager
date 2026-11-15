@@ -569,43 +569,52 @@ namespace LoadManager.App
 
         private void WallPanel(Wall w, Level lv)
         {
-            side.Children.Add(Head($"Wall {w.Id}"));
+            // the suite's one card (UI audit B1): head, key numbers, why, deeper, the rest folded
+            var card = new MemberCard { Margin = new Thickness(0, 8, 0, 0) };
+            side.Children.Add(card);
+            card.Head(w.Id, "wall", sketch.HealthOf?.Invoke(w.Id), $"its top at {lv.Name}");
             if (loadPath == null || !loadPath.TryGetValue(GravityLoadPath.Key(w.Id, lv.Id), out var r))
             {
-                side.Children.Add(Para($"Nothing reaches its top at {lv.Name} (it is not a bearing wall here, or it does not run W-E or S-N).", true));
+                card.Why($"Nothing reaches its top at {lv.Name} (it is not a bearing wall here, or it does not run W-E or S-N).");
                 return;
             }
-            side.Children.Add(Para($"Top load at {lv.Name}: {Loads(r.Load, "plf")}" + (r.Entered ? " (entered by hand)" : ""), bold: true));
-            side.Children.Add(Para(r.Describe(), true));
+            var top = r.Load;
+            card.Number("Dead D", $"{top.Dead:N0}", "plf").Number("Live L", $"{top.Live:N0}", "plf").Number("Roof live Lr", $"{top.RoofLive:N0}", "plf").Number("Snow S", $"{top.Snow:N0}", "plf");
+            if (r.Points.Count > 0) card.Number("Point loads", r.Points.Count.ToString(), $"largest {r.Points.Max(p => p.Load.Dead + p.Load.Live + p.Load.RoofLive + p.Load.Snow):N0} lb");
+            if (r.Profile.Steps.Count > 1) card.Number("Along it", $"{r.Profile.Steps.Count} runs", "of different loads");
+            card.Why(r.Entered ? "Its top load is entered by hand: the load path's is not used." : r.Describe());
+            if (foundation != null && foundation.Walls.Any(f => f.Id == w.Id)) card.Deeper("Combined", "Its foundation: what comes down it in every combination", () => ShowCombined(w.Id));
+            var src = card.Section("Where it comes from");
+            if (r.Entered) src.Children.Add(Para(r.Describe(), true));
             var rows = new List<string[]> { new[] { "", "D", "L", "Lr", "S" } };
             string[] Row(string n, GravityLoad g) => new[] { n, $"{g?.Dead ?? 0:N0}", $"{g?.Live ?? 0:N0}", $"{g?.RoofLive ?? 0:N0}", $"{g?.Snow ?? 0:N0}" };
             rows.Add(Row($"From {lv.Name} (plf)", r.FromLevel));
             rows.Add(Row("From above (plf)", r.FromAbove));
             rows.Add(Row(r.Entered ? "By hand (plf)" : "The load path (plf)", r.Computed));
-            side.Children.Add(Mini(rows, new double[] { 130, 0, 0, 0, 0 }));
+            src.Children.Add(Mini(rows, new double[] { 130, 0, 0, 0, 0 }));
             if (r.Profile.Steps.Count > 1)
             {
-                side.Children.Add(Para("Along it (from its start):", true));
-                side.Children.Add(Mini(new[] { new[] { "ft", "D", "L", "Lr", "S" } }.Concat(r.Profile.Steps.Select(st => new[] { $"{st.A:0.#}–{st.B:0.#}", $"{st.Load.Dead:N0}", $"{st.Load.Live:N0}", $"{st.Load.RoofLive:N0}", $"{st.Load.Snow:N0}" })).ToList(),
+                src.Children.Add(Para("Along it (from its start):", true));
+                src.Children.Add(Mini(new[] { new[] { "ft", "D", "L", "Lr", "S" } }.Concat(r.Profile.Steps.Select(st => new[] { $"{st.A:0.#}–{st.B:0.#}", $"{st.Load.Dead:N0}", $"{st.Load.Live:N0}", $"{st.Load.RoofLive:N0}", $"{st.Load.Snow:N0}" })).ToList(),
                                        new double[] { 130, 0, 0, 0, 0 }));
             }
             if (r.Points.Count > 0)
             {
-                side.Children.Add(Para("Concentrated loads on it:", true));
-                foreach (var p in r.Points) side.Children.Add(Para($"• {p.From} at {p.At:0.##} ft: {Loads(p.Load, "lb")}", true));
+                src.Children.Add(Para("Concentrated loads on it:", true));
+                foreach (var p in r.Points) src.Children.Add(Para($"• {p.From} at {p.At:0.##} ft: {Loads(p.Load, "lb")}", true));
             }
-            foreach (var n in r.Notes) side.Children.Add(Para("• " + n, true));
+            foreach (var n in r.Notes) src.Children.Add(Para("• " + n, true));
 
-            // by hand
-            side.Children.Add(Head("Its top load by hand"));
-            side.Children.Add(Para("Replaces what the load path finds for this wall's top at this level (a load the model cannot see). Clear it to use the load path again.", true));
+            // by hand (an edit: folded, open when it has one)
+            var hand = card.Section("Its top load by hand", openAtFirst: r.Entered);
+            hand.Children.Add(Para("Replaces what the load path finds for this wall's top at this level (a load the model cannot see). Clear it to use the load path again.", true));
             var entered = LoadSection.Read(B).WallTop(w.Id, lv.Id);
             var boxes = new[] { NumberBox(entered?.Dead ?? 0, "Wall top D"), NumberBox(entered?.Live ?? 0, "Wall top L"), NumberBox(entered?.RoofLive ?? 0, "Wall top Lr"), NumberBox(entered?.Snow ?? 0, "Wall top S") };
             var wp = new WrapPanel();
             string[] sym = { "D", "L", "Lr", "S" };
             for (int k = 0; k < 4; k++) { wp.Children.Add(new TextBlock { Text = sym[k], Width = 18, VerticalAlignment = VerticalAlignment.Center }); wp.Children.Add(boxes[k]); }
             wp.Children.Add(new TextBlock { Text = "plf", Foreground = Ui.Muted, VerticalAlignment = VerticalAlignment.Center });
-            side.Children.Add(wp);
+            hand.Children.Add(wp);
             var buttons = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             buttons.Children.Add(Link("Set by hand", "Use these values for its top", () =>
             {
@@ -619,7 +628,7 @@ namespace LoadManager.App
             if (entered != null)
                 buttons.Children.Add(Link("Clear (use the load path)", "Remove the entered values", () =>
                     Edit($"Wall {w.Id} at {lv.Name}: top load by hand cleared (the load path's applies).", b => LoadSection.SetWallTop(b, w.Id, lv.Id, null))));
-            side.Children.Add(buttons);
+            hand.Children.Add(buttons);
         }
 
         // ------------------------------------------------------------------ the loads plan
