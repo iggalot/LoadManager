@@ -56,6 +56,7 @@ namespace LoadManager.App
             selectedDiaphragm = diaphragms.Count == 1 && selectedWalls.Count == 0 && selectedPoint == null ? diaphragms[0] : null;
             diagram.Highlight = selectedPoint;
             diagram.Show(foundation?.Walls.FirstOrDefault(w => w.Id == selectedWall), selectedWall == null ? null : DiagramTitle());
+            if (resultsShown) resultsGrid.Reveal(sketch.Selection); // the plan's pick in the grid
             RefreshSide();
             sketch.Refresh();
         }

@@ -134,6 +134,8 @@ namespace LoadManager.App
             issuesButton.Picked += (s, i) => { UpdateLevelBar(); Say($"Shown on the plan: {string.Join(", ", i.Ids)} ({B.Level(i.LevelId)?.Name})."); };
             DockPanel.SetDock(issuesButton, Dock.Right);
             bar.Children.Add(issuesButton);
+            DockPanel.SetDock(layoutSwitch, Dock.Right);
+            bar.Children.Add(layoutSwitch); // Plan / Split / Results, as in every app (UI audit §5.4)
             DockPanel.SetDock(tabs, Dock.Right);
             bar.Children.Add(tabs);
             var appBar = new Border { Child = bar, Background = Brushes.White, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 3, 6, 3) };
@@ -186,13 +188,11 @@ namespace LoadManager.App
             DockPanel.SetDock(viewOnlyBanner, Dock.Top);
             DockPanel.SetDock(modelErrorBanner, Dock.Top);
             DockPanel.SetDock(statusBar, Dock.Bottom);
-            DockPanel.SetDock(sideBorder, Dock.Right);
             root.Children.Add(appBar);
             root.Children.Add(viewOnlyBanner);
             root.Children.Add(modelErrorBanner);
             root.Children.Add(statusBar);
-            root.Children.Add(sideBorder);
-            root.Children.Add(center);
+            root.Children.Add(BuildLayout(center, sideBorder)); // Plan / Split / Results (MainWindow.Results)
             Content = root;
 
             // the plan is for looking and picking (the shared sketch's selection): its drawing tools never get a key or typed text
@@ -574,6 +574,8 @@ namespace LoadManager.App
             if (forced != null) Log.Warning("Roof", "The roof: " + forced, null);
             foundation = FoundationCheck.Analyze(B, s, windCases, cladding, lateral, method, out loadPath, out uplift, ref why); // the hub's check runs the same
             beamHealth = BeamHealth(s);
+            resultsStamp++;
+            RefreshResults(); // the results grid, when it is shown
             if (why != windWhy) { windWhy = why; Log.Warning("Wind", windWhy, null); }
             FoundationScales();
             // the same combination by name after a change (the list changes with the method and the loads); else the envelope
