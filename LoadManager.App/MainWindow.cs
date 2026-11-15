@@ -678,7 +678,7 @@ namespace LoadManager.App
                     ? (l == lowest ? "The foundation: the footings' loads and the hold-downs on it" : $"{l.Name}'s {(l == roof ? "roof" : "floor")}: click its diaphragm for its free body in the wind, the hold-downs on it")
                     : $"The loads on {l.Name}'s {(l == roof ? "roof" : "floor")} ({l.Elevation:0.##} ft) and the walls under it";
                 // G 2 R, as in every app (owner 2026-11-11); the full name in the tooltip
-                var t = Ui.Toggle("", l.Short, tip, (s, e) => sketch.ShowLevel(id));
+                var t = Ui.Toggle("", B.LevelLabel(l), tip, (s, e) => sketch.ShowLevel(id)); // never a second R (the roof's plan's)
                 t.MinWidth = 28;
                 System.Windows.Automation.AutomationProperties.SetName(t, fdn && l == lowest ? "Foundation" : l.Name);
                 t.IsChecked = sketch.ActiveLevel?.Id == id && !sketch.RoofPlan;
