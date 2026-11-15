@@ -49,7 +49,7 @@ namespace LoadManager.App
 
         // the suite's undo (EditHistory), on this app's own part: snapshots of the "Loads" section; the building is not edited here
         private readonly EditHistory history = new EditHistory();
-        private bool Dirty => history.IsDirty;
+        private bool Dirty => history.IsDirty || viewsChanged;
 
         // what the loads give (found again after every change)
         private GravityLoadPath.Result loadPath;
@@ -148,19 +148,18 @@ namespace LoadManager.App
             // (no Snap or Ortho: nothing is drawn here)
             if (planBar.Child is DockPanel pd && pd.Children.Count > 0 && pd.Children[0] is StackPanel tools)
             {
-                ToggleButton grid = null;
-                grid = Ui.Toggle("", "Grid", "The grid: 1 ft lines, heavier every 10 ft, labelled in feet along the edges", (s, e) => { sketch.ShowGrid = grid.IsChecked == true; sketch.Refresh(); });
+                var grid = gridToggle = Ui.Toggle("", "Grid", "The grid: 1 ft lines, heavier every 10 ft, labelled in feet along the edges", (s, e) => { sketch.ShowGrid = gridToggle.IsChecked == true; sketch.Refresh(); });
                 grid.IsChecked = sketch.ShowGrid;
                 issuesToggle = Ui.Toggle("", "Issues", "Show the building model's issues on the plan (circle: error, triangle: warning); on by itself with an error. Click a marker to select what it is about.",
                                          (s, e) => { sketch.ShowIssues = issuesToggle.IsChecked == true; sketch.Refresh(); });
-                ToggleButton loadsToggle = null;
-                loadsToggle = Ui.Toggle("", "Top loads", "Each wall's top load written along it on the Loads plan (D, L, Lr, S plf)", (s, e) => { showWallLoads = loadsToggle.IsChecked == true; sketch.Refresh(); });
+                var loadsToggle = wallLoadsToggle = Ui.Toggle("", "Top loads", "Each wall's top load written along it on the Loads plan (D, L, Lr, S plf)", (s, e) => { showWallLoads = wallLoadsToggle.IsChecked == true; sketch.Refresh(); });
                 loadsToggle.IsChecked = showWallLoads;
                 tools.Children.Add(grid);
                 tools.Children.Add(Ui.Separator());
                 tools.Children.Add(issuesToggle);
                 tools.Children.Add(loadsToggle);
                 tools.Children.Add(Ui.Separator());
+                tools.Children.Add(CreateViewBar()); // View: the modes, the layers, the filter, saved views (UI audit A1, A2)
             }
             var plan = new DockPanel();
             DockPanel.SetDock(levelBox, Dock.Top);
@@ -384,6 +383,7 @@ namespace LoadManager.App
             {
                 var fresh = ModelFile.Load(path);
                 fresh.Building.SetData(LoadSection.Key, LoadsJson());
+                fresh.Building.SetData(ViewsKey, B.GetData(ViewsKey)); // this app's saved views (its own data too)
                 ModelFile.Save(path, fresh);
                 watcher?.SavedByMe();
                 bool geometryChanged = ModelFile.BuildingToJson(WithoutLoads(fresh.Building)) != ModelFile.BuildingToJson(WithoutLoads(B));
@@ -391,6 +391,7 @@ namespace LoadManager.App
                 if (geometryChanged) { string lvl = sketch.ActiveLevel?.Id; sketch.SetBuilding(fresh.Building, lvl); FindWind(); }
                 else doc.Building = B;
                 history.MarkSaved();
+                viewsChanged = false;
                 Changed();
                 Log.Info("Project", $"Loads saved to {path} (revision {doc.Revision}).");
                 Say($"Loads saved (revision {doc.Revision}).");
@@ -441,12 +442,13 @@ namespace LoadManager.App
                 return;
             }
             string mine = LoadsJson();
+            string myViews = B.GetData(ViewsKey);
             bool keep = Dirty && !viewOnly; // view only: theirs is read, nothing here is kept
             string lvl = sketch.ActiveLevel?.Id;
             doc = d;
             sketch.SetBuilding(d.Building, lvl);
-            if (keep) B.SetData(LoadSection.Key, mine);
-            else ResetHistory();
+            if (keep) { B.SetData(LoadSection.Key, mine); if (viewsChanged) B.SetData(ViewsKey, myViews); }
+            else { ResetHistory(); viewsChanged = false; }
             FindWind();
             Changed();
             Log.Info("Project", $"Building read again from the file (revision {d.Revision}){(keep ? ", unsaved load changes kept" : "")}.");
@@ -583,7 +585,7 @@ namespace LoadManager.App
             RefreshFreeBody();
             Title3D();
             sketch.Select(sketch.Selection.ToList()); // what is still there stays selected (an undo may have taken a zone or a wall)
-            Title = $"{(string.IsNullOrEmpty(path) ? "No project" : Path.GetFileName(path).Replace(BuildingModel.Diagnostics.ProjectFolder.ModelExtension, ""))}{(Dirty ? " *" : "")}{(viewOnly ? " (view only)" : "")} - Load Manager";
+            ShowTitle();
             UpdateLevelBar();
             RefreshSide();
             diagram.Highlight = selectedPoint;
