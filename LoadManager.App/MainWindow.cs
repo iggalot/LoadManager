@@ -700,6 +700,68 @@ namespace LoadManager.App
         // ------------------------------------------------------------------ the side panel's pieces
 
         private static TextBlock Head(string text) => new TextBlock { Text = text.ToUpperInvariant(), FontSize = 10.5, Foreground = Ui.Muted, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 4) };
+
+        /// <summary>Which explanations were opened (by their heading): closed at first, then as the engineer left them (UI audit D2).</summary>
+        private static readonly Dictionary<string, bool> infoOpen = new Dictionary<string, bool>();
+
+        /// <summary>
+        /// A heading with its explanation behind ⓘ (owner 2026-11-14, UI audit §5 answer 5: the prose one click away, each
+        /// remembering being closed) and its actions at the right ("Edit…", "Draw (R)").
+        /// </summary>
+        private void HeadInfo(string title, string info, params Button[] actions)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 12, 0, 4), LastChildFill = true };
+            foreach (var a in actions.Where(a => a != null).Reverse())
+            {
+                a.Margin = new Thickness(6, 0, 0, 0);
+                a.Padding = new Thickness(6, 0, 6, 0);
+                DockPanel.SetDock(a, Dock.Right);
+                row.Children.Add(a);
+            }
+            var head = Head(title);
+            head.Margin = new Thickness(0);
+            head.VerticalAlignment = VerticalAlignment.Center;
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            line.Children.Add(head);
+            TextBlock body = null;
+            if (!string.IsNullOrEmpty(info))
+            {
+                bool open = infoOpen.TryGetValue(title, out bool was) && was;
+                body = Para(info, true);
+                body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                var i = new TextBlock { Text = "ⓘ", Foreground = open ? Ui.Info : Ui.Muted, Margin = new Thickness(6, 0, 0, 0), Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, ToolTip = open ? "Hide how this works" : "How this works" };
+                System.Windows.Automation.AutomationProperties.SetName(i, "How this works: " + title);
+                i.MouseLeftButtonUp += (s, e) =>
+                {
+                    bool now = body.Visibility != Visibility.Visible;
+                    infoOpen[title] = now;
+                    body.Visibility = now ? Visibility.Visible : Visibility.Collapsed;
+                    i.Foreground = now ? Ui.Info : Ui.Muted;
+                    i.ToolTip = now ? "Hide how this works" : "How this works";
+                };
+                line.Children.Add(i);
+            }
+            row.Children.Add(line);
+            side.Children.Add(row);
+            if (body != null) side.Children.Add(body);
+        }
+
+        /// <summary>The key figures, as on every card: a row of tiles (the card's numbers, no head).</summary>
+        private static MemberCard KeyFigures() => new MemberCard { Margin = new Thickness(0, 0, 0, 2) };
+
+        /// <summary>A key drawn, not written: a swatch (or a mark) and its words.</summary>
+        private static FrameworkElement Swatch(Brush fill, string words, bool round = false, bool square = false)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 12, 2) };
+            FrameworkElement mark = round ? new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Stroke = fill, StrokeThickness = 1.5 }
+                                  : square ? (FrameworkElement)new System.Windows.Shapes.Rectangle { Width = 9, Height = 9, Stroke = fill, StrokeThickness = 1.5 }
+                                  : new System.Windows.Shapes.Rectangle { Width = 14, Height = 8, Fill = fill };
+            mark.VerticalAlignment = VerticalAlignment.Center;
+            mark.Margin = new Thickness(0, 0, 4, 0);
+            sp.Children.Add(mark);
+            sp.Children.Add(new TextBlock { Text = words, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+            return sp;
+        }
         private static TextBlock Para(string text, bool muted = false, bool bold = false) =>
             new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = muted ? Ui.Muted : Ui.Ink, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(0, 0, 0, 4) };
         private static Button Link(string text, string tip, Action a)

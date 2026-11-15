@@ -94,27 +94,52 @@ namespace LoadManager.App
         {
             if (mode == Mode.Foundation3D && fb != null) { FreeBodySide(); return; }
             if (mode == Mode.Foundation3D) Foundation3DSide(); else comboList = null;
-            side.Children.Add(Head("Combinations"));
-            var asd = new RadioButton { Content = "Allowable stress (ASD): ASCE 7-22 2.4 and IBC 1605.2", IsChecked = method == DesignMethod.Asd, Margin = new Thickness(0, 0, 0, 2) };
-            var lrfd = new RadioButton { Content = "Strength (LRFD): ASCE 7-22 2.3", IsChecked = method == DesignMethod.Strength, Margin = new Thickness(0, 0, 0, 4) };
+            // what comes down, in key figures first (UI audit D2): the worst wall footing, the worst point, any uplift
+            var lines = foundation.Walls.Where(w => w.Segments.Count > 0).ToList();
+            var points = foundation.AllPoints.ToList();
+            var topLine = lines.OrderByDescending(w => w.Line.Max).FirstOrDefault();
+            var lowLine = lines.OrderBy(w => w.Line.Min).FirstOrDefault();
+            var topPoint = points.OrderByDescending(p => p.Envelope.Max).FirstOrDefault();
+            var lowPoint = points.OrderBy(p => p.Envelope.Min).FirstOrDefault();
+            int liftedLines = lines.Count(w => w.Line.Lifts), liftedPoints = points.Count(p => p.Envelope.Lifts);
+            HeadInfo("What comes down",
+                     $"The envelope of every combination: {lines.Count} wall footings, {points.Count} point loads ({points.Count(p => p.Kind == FoundationPointKind.Column)} columns, {points.Count(p => p.HasLateral)} at shear wall ends). " +
+                     $"{liftedLines} footings and {liftedPoints} points are lifted in some combination. " +
+                     (uplift?.HasWind == true ? $"Roof wind: {uplift.Runs.Count} whole-building cases from the wind setup, down the load path." : "Roof wind: none. " + (windWhy ?? "")));
+            var figures = KeyFigures();
+            figures.Number("Wall most", topLine == null ? "—" : $"{topLine.Line.Max:N0}", topLine == null ? "plf" : $"plf, {topLine.Id}", tip: topLine?.Line.MaxBy?.Name);
+            figures.Number("Point most", topPoint == null ? "—" : $"{topPoint.Envelope.Max:N0}", topPoint == null ? "lb" : $"lb, {topPoint.From}", tip: topPoint?.Envelope.MaxBy?.Name);
+            bool lifts = liftedLines + liftedPoints > 0;
+            string upWords = !lifts ? "none" : $"{liftedLines + liftedPoints}";
+            string upSub = !lifts ? "nothing lifts" : string.Join(", ", new[] { lowLine != null && lowLine.Line.Lifts ? $"{-lowLine.Line.Min:N0} plf {lowLine.Id}" : null, lowPoint != null && lowPoint.Envelope.Lifts ? $"{-lowPoint.Envelope.Min:N0} lb {lowPoint.From}" : null }.Where(x => x != null));
+            // lifting is not unsafe by itself: the anchorage takes it (▲ for the eye, never red)
+            figures.Number("Uplift", lifts ? "▲ " + upWords : upWords, upSub, lifts ? BuildingModel.Sketch.Health.Close : BuildingModel.Sketch.Health.None,
+                           lifts ? $"{liftedLines} footings and {liftedPoints} points lift in some combination: their anchorage takes it" : null);
+            side.Children.Add(figures);
+
+            // the combinations: a link, the method beside it; the list behind ⓘ
+            HeadInfo("Combinations", $"{foundation.Combinations.Count} code combinations with the loads found here" + (foundation.WindCases.Count > 0 ? $"; each with W taken once in each of the {foundation.WindCases.Count} wind cases: {foundation.Cases.Count} in all" : "") + ". " +
+                                     string.Join(", ", foundation.Combinations.Take(6).Select(c => c.Name)) + (foundation.Combinations.Count > 6 ? "…" : ""),
+                     Link("Wind uplift…", "The roof wind against the dead load", ShowUplift));
+            var asd = new RadioButton { Content = "ASD (ASCE 7-22 2.4, IBC 1605.2)", IsChecked = method == DesignMethod.Asd, Margin = new Thickness(0, 0, 12, 2) };
+            var lrfd = new RadioButton { Content = "LRFD (2.3)", IsChecked = method == DesignMethod.Strength, Margin = new Thickness(0, 0, 0, 2) };
             asd.Checked += (s, e) => { method = DesignMethod.Asd; Changed(); };
             lrfd.Checked += (s, e) => { method = DesignMethod.Strength; Changed(); };
-            side.Children.Add(asd);
-            side.Children.Add(lrfd);
-            side.Children.Add(Para($"{foundation.Combinations.Count} code combinations with the loads found here" + (foundation.WindCases.Count > 0 ? $"; each with W taken once in each of the {foundation.WindCases.Count} wind cases: {foundation.Cases.Count} in all" : "") + ". " + string.Join(", ", foundation.Combinations.Take(6).Select(c => c.Name)) + (foundation.Combinations.Count > 6 ? "…" : ""), true));
-            var wrap = new WrapPanel();
-            wrap.Children.Add(Link("All the numbers…", "Every combination with its load factors, each wall and point", () => ShowCombined(selectedWall)));
-            wrap.Children.Add(Link("Wind uplift…", "The roof wind against the dead load", ShowUplift));
-            side.Children.Add(wrap);
+            var methods = new WrapPanel();
+            methods.Children.Add(asd);
+            methods.Children.Add(lrfd);
+            side.Children.Add(methods);
+            var all = new TextBlock { Text = $"Combinations: {foundation.Cases.Count:N0}", Foreground = Ui.Info, Cursor = System.Windows.Input.Cursors.Hand, TextDecorations = TextDecorations.Underline, Margin = new Thickness(0, 2, 0, 4), ToolTip = "Every combination with its load factors, each wall and point" };
+            all.MouseLeftButtonUp += (s, e) => ShowCombined(selectedWall);
+            side.Children.Add(all);
 
-            // what came in
-            side.Children.Add(Head("What comes down"));
-            side.Children.Add(Para(uplift?.HasWind == true ? $"Roof wind: {uplift.Runs.Count} whole-building cases from the wind setup, down the load path." : "Roof wind: none. " + (windWhy ?? ""), true));
+            // what came in from the shear walls
+            HeadInfo("Shear wall ends", "The hold-downs and their compression, case by case, as the Shear Wall Calculator saved them (each wind case once rigid, once flexible).");
             if (lateral == null || lateral.IsEmpty)
-                side.Children.Add(Para("Shear wall ends (hold-downs and their compression): none yet. The shear wall app writes them into the project when it saves.", true));
+                side.Children.Add(Para("None yet. The shear wall app writes them into the project when it saves.", true));
             else
             {
-                side.Children.Add(Para($"Shear wall ends: {lateral.Points.Count} from {lateral.Source} ({lateral.Cases.Count} cases), saved {lateral.Saved} on revision {lateral.ModelRevision}." + (string.IsNullOrEmpty(lateral.Note) ? "" : " " + lateral.Note), true));
+                side.Children.Add(Para($"{lateral.Points.Count} from {lateral.Source} ({lateral.Cases.Count} cases), saved {lateral.Saved} on revision {lateral.ModelRevision}." + (string.IsNullOrEmpty(lateral.Note) ? "" : " " + lateral.Note), true));
                 // a wall gone or moved, or stamped with what they were found from and the building or the wind changed since
                 // (the one routine every app's views use)
                 string outOfDate = lateral.OutOfDate(B);
@@ -129,21 +154,6 @@ namespace LoadManager.App
             }
             GravitySummary();
 
-            // the envelope over all
-            var lines = foundation.Walls.Where(w => w.Segments.Count > 0).ToList();
-            var points = foundation.AllPoints.ToList();
-            var topLine = lines.OrderByDescending(w => w.Line.Max).FirstOrDefault();
-            var lowLine = lines.OrderBy(w => w.Line.Min).FirstOrDefault();
-            var topPoint = points.OrderByDescending(p => p.Envelope.Max).FirstOrDefault();
-            var lowPoint = points.OrderBy(p => p.Envelope.Min).FirstOrDefault();
-            side.Children.Add(Head("Envelope"));
-            var rows = new List<string[]> { new[] { "", "Most down", "Most up" } };
-            rows.Add(new[] { "Wall footing (plf)", topLine == null ? "" : $"{topLine.Line.Max:N0} ({topLine.Id})", lowLine == null || !lowLine.Line.Lifts ? "none" : $"{-lowLine.Line.Min:N0} ({lowLine.Id})" });
-            rows.Add(new[] { "Point (lb)", topPoint == null ? "" : $"{topPoint.Envelope.Max:N0} ({topPoint.From})", lowPoint == null || !lowPoint.Envelope.Lifts ? "none" : $"{-lowPoint.Envelope.Min:N0} ({lowPoint.From})" });
-            side.Children.Add(Mini(rows, new double[] { 110, 0, 0 }));
-            side.Children.Add(Para($"{lines.Count} wall footings, {points.Count} point loads ({points.Count(p => p.Kind == FoundationPointKind.Column)} columns, {points.Count(p => p.HasLateral)} at shear wall ends). " +
-                                   $"{lines.Count(w => w.Line.Lifts)} footings and {points.Count(p => p.Envelope.Lifts)} points are lifted in some combination.", true));
-
             // the selection (several picked: say so; one at a time shows its loads and diagram)
             int picked = sketch.Selection.Count;
             if (picked > 1 && selectedPoint == null && selectedWalls.Count != 1)
@@ -157,9 +167,17 @@ namespace LoadManager.App
                     ? "Click a wall's footing or a point on the plan: its loads, each combination, and the wall's envelope diagram below the plan. A level above (the bar over the plan): click its diaphragm for its free body in the wind."
                     : "Click the diaphragm (inside the walls) for its free body in the wind: its own wind and each shear wall's push on it, case by case.", true));
 
-            side.Children.Add(Head("On the plan"));
-            side.Children.Add(Para($"Beside each wall: the most combined line load down (blue) and, opposite, the most up where it lifts (vermilion), to scale: {lineDepthFt:0.#} ft for {maxLine:N0} plf. " +
-                                   "Circles: point loads (posts, columns), sized by the load; squares: shear wall ends. Blue: down in every combination; vermilion: lifted in some.", true));
+            // the key drawn as swatches (UI audit D2); the words behind ⓘ
+            HeadInfo("On the plan", $"Beside each wall: the most combined line load down and, opposite, the most up where it lifts, to scale: {lineDepthFt:0.#} ft for {maxLine:N0} plf. " +
+                                    "Circles: point loads (posts, columns), sized by the load; squares: shear wall ends. Blue: down in every combination; vermilion: lifted in some.");
+            var key = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+            var down = new SolidColorBrush(DownColor); var up = new SolidColorBrush(UpColor);
+            key.Children.Add(Swatch(down, "down"));
+            key.Children.Add(Swatch(up, "lifts"));
+            key.Children.Add(Swatch(down, "point load", round: true));
+            key.Children.Add(Swatch(down, "shear wall end", square: true));
+            key.Children.Add(new TextBlock { Text = $"{lineDepthFt:0.#} ft = {maxLine:N0} plf", Foreground = Ui.Muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+            side.Children.Add(key);
             foreach (var s in foundation.Skipped) side.Children.Add(Para("• " + s, true));
             foreach (var n in foundation.Notes) side.Children.Add(Para("• " + n, true));
         }

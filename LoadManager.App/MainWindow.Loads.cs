@@ -310,20 +310,22 @@ namespace LoadManager.App
             var s = LoadSection.Read(B);
             if (lv == null || lv.Elevation <= 0) { side.Children.Add(Para("Pick a level above the ground.", true)); return; }
             bool isRoof = B.RoofLevel()?.Id == lv.Id;
-            side.Children.Add(Head($"{lv.Name}, {(isRoof ? "roof" : "floor")} at {lv.Elevation:0.##} ft"));
+            // three compact rows, each with its edit button; the explanations behind ⓘ (UI audit D2)
             var a = s.Level(lv.Id);
-            side.Children.Add(Para("Area loads: " + Loads(a, "psf") + $"; walls' own weight {s.WallDead:0.##} psf of wall."));
+            HeadInfo($"{lv.Name} {(isRoof ? "roof" : "floor")} loads",
+                     $"The level's area loads at {lv.Elevation:0.##} ft, on every framing area without a use of its own and outside every zone; the framing's own weight is added from its sizes. " +
+                     $"The walls' own weight: {s.WallDead:0.##} psf of wall.",
+                     Link("Edit…", "Every level's area loads, the uses, the zones and the walls' own weight", AreaLoads));
+            side.Children.Add(Para(Loads(a, "psf") + $" · walls {s.WallDead:0.##} psf"));
             AreaAccountSide(lv);
-            side.Children.Add(Link("Floor and roof loads…", "Every level's area loads, the uses, the zones and the walls' own weight", AreaLoads));
             FramingAreasSide(lv, s);
 
             // zones
             var zones = s.Zones ?? new List<LoadZone>();
             var here = zones.Select((z, i) => (z, i)).Where(t => t.z.LevelId == lv.Id).ToList();
-            side.Children.Add(Head($"Load zones on {lv.Name} ({here.Count})"));
-            side.Children.Add(Para("A rectangle with its own area loads: inside it they replace the level's (a heavier storage area, a mechanical pad, a snow drift).", true));
-            var draw = Link("Draw a zone (R)", "Drag a rectangle on the plan", StartZone);
-            side.Children.Add(draw);
+            HeadInfo($"Load zones ({here.Count})", "A rectangle with its own area loads: inside it they replace the level's (a heavier storage area, a mechanical pad, a snow drift). Click one to edit it; Del removes the ones picked.",
+                     Link("Draw (R)", "Drag a rectangle on the plan", StartZone));
+            if (here.Count == 0) side.Children.Add(Para("None on this level.", true));
             foreach (var (z, i) in here)
             {
                 int k = i;
@@ -349,8 +351,8 @@ namespace LoadManager.App
             else if (selectedWall != null && B.Find(selectedWall) is Wall w) WallPanel(w, lv);
             else
             {
-                side.Children.Add(Head("Walls"));
-                side.Children.Add(Para("Click a wall to see what it carries, where it comes from, and to enter its top load by hand. Shift+click or drag a window to pick several: one top load for all.", true));
+                HeadInfo("Walls", "Click a wall to see what it carries, where it comes from, and to enter its top load by hand. Shift+click or drag a window to pick several: one top load for all.");
+                side.Children.Add(Para("Click a wall on the plan.", true));
             }
             // each wall's top load on the plan: the plan bar's "Top loads" toggle, as every plan overlay is a bar button
             if (loadPath != null && loadPath.Notes.Count > 0)
@@ -400,16 +402,17 @@ namespace LoadManager.App
         private void FramingAreasSide(Level lv, LoadSection s)
         {
             var areas = FramingAreas.On(B, lv).ToList();
-            side.Children.Add(Head($"Framing areas on {lv.Name} ({areas.Count})"));
+            HeadInfo($"Framing areas ({areas.Count})",
+                     "Each framing area takes the loads of its use: the one picked here, else the use its name gives (an area named Hallway takes the Hallway use), else the level's. " +
+                     "Click an area on the plan (Shift+click for several) to pick its use; the uses are entered in Floor and roof loads (Uses…). A load zone still wins inside it.",
+                     areas.Count == 0 ? null : Link("Uses…", "The uses (a hallway, a balcony) and their loads", AreaLoads));
             if (areas.Count == 0) { side.Children.Add(Para("No floor or roof is drawn on this level.", true)); return; }
             if ((s.Uses?.Count ?? 0) == 0 && (s.AreaUses?.Count ?? 0) == 0 && areas.All(a => string.IsNullOrWhiteSpace(a.Name)) && selectedAreas.Count == 0)
             {
                 // nothing given a use yet: one line, not a list of areas all with the level's loads
-                side.Children.Add(Para($"{(areas.Count == 1 ? "Its one area takes" : $"All {areas.Count} take")} the level's loads. A hallway, a balcony: enter its use in Floor and roof loads, then name the areas in the Building Model or click them here.", true));
+                side.Children.Add(Para($"{(areas.Count == 1 ? "Its one area takes" : $"All {areas.Count} take")} the level's loads.", true));
                 return;
             }
-            side.Children.Add(Para("Each framing area takes the loads of its use: the one picked here, else the use its name gives (an area named Hallway takes the Hallway use), else the level's. " +
-                                   "Click an area on the plan (Shift+click for several) to pick its use; the uses are entered in Floor and roof loads. A load zone still wins inside it.", true));
             var counts = areas.GroupBy(a => s.UseOf(a)?.Name ?? "the level's loads").OrderByDescending(g => g.Count()).Select(g => $"{g.Key} {g.Count()}");
             side.Children.Add(Para(string.Join(" · ", counts)));
             if (areas.Count <= 40)
@@ -584,6 +587,11 @@ namespace LoadManager.App
             if (r.Points.Count > 0) card.Number("Point loads", r.Points.Count.ToString(), $"largest {r.Points.Max(p => p.Load.Dead + p.Load.Live + p.Load.RoofLive + p.Load.Snow):N0} lb");
             if (r.Profile.Steps.Count > 1) card.Number("Along it", $"{r.Profile.Steps.Count} runs", "of different loads");
             card.Why(r.Entered ? "Its top load is entered by hand: the load path's is not used." : r.Describe());
+            // what it carries along it, in one glance (UI audit D2): the runs' numbers are under "Where it comes from"
+            var along = new Wpf.WallLoadDiagram { Margin = new Thickness(0, 2, 0, 0) };
+            along.Show(r.Profile.Steps.Count > 0 ? r.Profile.Steps : new List<ProfileStep> { new ProfileStep { A = 0, B = w.Length, Load = new LineLoad { Dead = top.Dead, Live = top.Live, RoofLive = top.RoofLive, Snow = top.Snow } } }, w.Length,
+                       r.Points.Select(p => (p.At, $"{p.From}: {Loads(p.Load, "lb")}")));
+            card.Figure(along);
             if (foundation != null && foundation.Walls.Any(f => f.Id == w.Id)) card.Deeper("Combined", "Its foundation: what comes down it in every combination", () => ShowCombined(w.Id));
             var src = card.Section("Where it comes from");
             if (r.Entered) src.Children.Add(Para(r.Describe(), true));
@@ -595,9 +603,10 @@ namespace LoadManager.App
             src.Children.Add(Mini(rows, new double[] { 130, 0, 0, 0, 0 }));
             if (r.Profile.Steps.Count > 1)
             {
-                src.Children.Add(Para("Along it (from its start):", true));
-                src.Children.Add(Mini(new[] { new[] { "ft", "D", "L", "Lr", "S" } }.Concat(r.Profile.Steps.Select(st => new[] { $"{st.A:0.#}–{st.B:0.#}", $"{st.Load.Dead:N0}", $"{st.Load.Live:N0}", $"{st.Load.RoofLive:N0}", $"{st.Load.Snow:N0}" })).ToList(),
-                                       new double[] { 130, 0, 0, 0, 0 }));
+                var runs = new Expander { Header = $"Along it, {r.Profile.Steps.Count} runs (from its start)", IsExpanded = false, Margin = new Thickness(0, 4, 0, 0) };
+                runs.Content = Mini(new[] { new[] { "ft", "D", "L", "Lr", "S" } }.Concat(r.Profile.Steps.Select(st => new[] { $"{st.A:0.#}–{st.B:0.#}", $"{st.Load.Dead:N0}", $"{st.Load.Live:N0}", $"{st.Load.RoofLive:N0}", $"{st.Load.Snow:N0}" })).ToList(),
+                                       new double[] { 130, 0, 0, 0, 0 });
+                src.Children.Add(runs);
             }
             if (r.Points.Count > 0)
             {
