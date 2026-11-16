@@ -670,6 +670,16 @@ namespace LoadManager
                 .Where(j => j.AlongX != memberAlongX)
                 .SelectMany(j => j.Supports.Where(x => x.On == memberId))
                 .Select(x => ((x.Where.X - start.X) * dx + (x.Where.Y - start.Y) * dy) / len)
+                // and each wall under the roof running with the rafters where it meets this member: no rafter lies on it (owner
+                // 2026-11-16), the deck's edge bears on it there
+                .Concat(BuildingModel.Statics.BeamSupports.WallsUnder(b, roof).Where(w => (w.Direction == WallDirection.WestEast) != memberAlongX).Select(w =>
+                {
+                    bool wx = w.Direction == WallDirection.WestEast;
+                    double c = wx ? w.Start.Y : w.Start.X, m = memberAlongX ? start.Y : start.X;
+                    double lo = wx ? Math.Min(w.Start.X, w.End.X) : Math.Min(w.Start.Y, w.End.Y), hi = wx ? Math.Max(w.Start.X, w.End.X) : Math.Max(w.Start.Y, w.End.Y);
+                    var q = memberAlongX ? new Point2(c, start.Y) : new Point2(start.X, c);
+                    return m >= lo - 0.25 && m <= hi + 0.25 ? ((q.X - start.X) * dx + (q.Y - start.Y) * dy) / len : double.NaN;
+                }).Where(t => !double.IsNaN(t)))
                 .Where(t => t > -1e-6 && t < len + 1e-6).OrderBy(t => t)
                 .Aggregate(new List<double>(), (l, t) => { if (l.Count == 0 || t - l[l.Count - 1] > 1e-6) l.Add(t); return l; });
             double gapMax = 1.5 * BuildingModel.Statics.Joists.SpacingOf(b, roof) + 1e-6;

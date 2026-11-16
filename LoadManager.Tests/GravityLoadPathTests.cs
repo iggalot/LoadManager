@@ -254,8 +254,8 @@ namespace LoadManager.Tests
             b.AddDiaphragm(rf, new Rect2(0, 0, 30, 20));
             var s = b.AddWall(b.Ground, l2, 0, 0, 30, 0);
             var n = b.AddWall(b.Ground, l2, 0, 20, 30, 20);
-            b.AddWall(b.Ground, l2, 0, 0, 0, 20);
-            b.AddWall(b.Ground, l2, 30, 0, 30, 20);
+            var ww = b.AddWall(b.Ground, l2, 0, 0, 0, 20);
+            var ew = b.AddWall(b.Ground, l2, 30, 0, 30, 20);
             foreach (var (x0, y0, x1, y1) in new[] { (0.0, 0.0, 30.0, 0.0), (0.0, 20.0, 30.0, 20.0), (0.0, 0.0, 0.0, 20.0), (30.0, 0.0, 30.0, 20.0) })
                 b.AddWall(l2, rf, x0, y0, x1, y1);
             var odd = b.AddWall(l2, rf, 0, 8, 30, 8);                 // no wall under it at y = 8: on the joists
@@ -274,8 +274,12 @@ namespace LoadManager.Tests
             Assert.AreEqual(0.4 * line * 4 / 3, mid.Supports.Single(x => x.On == n.Id).Reaction.Dead, 1e-6);
 
             double OnWall(Wall w) => r[GravityLoadPath.Key(w.Id, l2.Id)].Here.Where(p => p.Source == l2.Id).Sum(p => p.Load.Dead);
-            Assert.AreEqual(0.6 * total, OnWall(s), 1e-6, "0.6 of it on the S wall");
-            Assert.AreEqual(0.4 * total, OnWall(n), 1e-6);
+            // its ends, between the W and E walls and the joists next to them, on those walls (no joist on a wall: owner 2026-11-16)
+            double ends = OnWall(ww) + OnWall(ew), onJoists = total - ends;
+            Assert.IsTrue(ends > 0, "its ends on the W and E walls");
+            Assert.AreEqual(total, OnWall(s) + OnWall(n) + ends, 1e-6, "all of it on the walls");
+            Assert.AreEqual(0.6 * onJoists, OnWall(s), 1e-6, "0.6 of the joists' share on the S wall");
+            Assert.AreEqual(0.4 * onJoists, OnWall(n), 1e-6);
 
             // the free bodies: the wall on the joists (I, up, from them), the joists (what stands on them down, their walls
             // up), each wall under them (I, down, from them); every one and the whole in equilibrium
@@ -286,10 +290,10 @@ namespace LoadManager.Tests
             Assert.IsFalse(wb.Of(FreeBodyPart.Support).Any(), "nothing left on 'nothing drawn'");
             var jb = FreeBody.Of(b, sec, r, l2.Id);
             Assert.AreEqual("joists", jb.Kind);
-            Assert.AreEqual(total, jb.Of(FreeBodyPart.Internal).Where(f => !f.Up).Sum(f => f.Resultant(null)), 1e-6);
-            Assert.AreEqual(total, jb.Of(FreeBodyPart.Internal).Where(f => f.Up).Sum(f => f.Resultant(null)), 1e-6);
+            Assert.AreEqual(onJoists, jb.Of(FreeBodyPart.Internal).Where(f => !f.Up).Sum(f => f.Resultant(null)), 1e-6);
+            Assert.AreEqual(onJoists, jb.Of(FreeBodyPart.Internal).Where(f => f.Up).Sum(f => f.Resultant(null)), 1e-6);
             var sb = FreeBody.Of(b, sec, r, s.Id);
-            Assert.AreEqual(0.6 * total, sb.Of(FreeBodyPart.Internal).Where(f => f.Other == l2.Id).Sum(f => f.Resultant(null)), 1e-6);
+            Assert.AreEqual(0.6 * onJoists, sb.Of(FreeBodyPart.Internal).Where(f => f.Other == l2.Id).Sum(f => f.Resultant(null)), 1e-6);
             var g = GravityBalance.Run(b, sec, r);
             Assert.AreEqual(0, g.Problems.Count, string.Join("\n", g.Problems.Select(p => p.Message)));
             Assert.IsTrue(g.Balanced.Contains(l2.Id), "the joists in equilibrium, ΣM too");

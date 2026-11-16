@@ -840,9 +840,21 @@ namespace LoadManager
             var joists = Joists.Of(b, lv);
             double sp = Joists.SpacingOf(b, lv);
             var loads = joists.Select(j => new JoistLoad { LevelId = lv.Id, AreaId = j.AreaId, Start = j.Start, End = j.End, Length = j.Length }).ToList();
+            // every wall under the floor is a line of its own beside the joists running its way (no joist lies on a wall: owner
+            // 2026-11-16): what stands between it and the joist next to it is shared by the lever rule, its share straight onto
+            // the wall. Index −(k + 1) is the wall k.
+            var under = BeamSupports.WallsUnder(b, lv).Select(w => (w, alongX: w.Direction == WallDirection.WestEast, line: w.Direction == WallDirection.WestEast ? w.Start.Y : w.Start.X,
+                                                                  lo: w.Direction == WallDirection.WestEast ? Math.Min(w.Start.X, w.End.X) : Math.Min(w.Start.Y, w.End.Y),
+                                                                  hi: w.Direction == WallDirection.WestEast ? Math.Max(w.Start.X, w.End.X) : Math.Max(w.Start.Y, w.End.Y))).ToList();
             double AlongJ(Joist j, Point2 q) => j.AlongX ? q.X - j.Start.X : q.Y - j.Start.Y;
             void On(int i, Point2 where, PointLoad load, string from)
             {
+                if (i < 0)
+                {
+                    var w = under[-i - 1];
+                    landings.Add(new Landing { Target = w.w.Id, Where = w.alongX ? new Point2(where.X, w.line) : new Point2(w.line, where.Y), Load = load, From = from, Source = lv.Id });
+                    return;
+                }
                 var j = joists[i];
                 var q = j.AlongX ? new Point2(where.X, j.Line) : new Point2(j.Line, where.Y);
                 double u = Math.Max(0, Math.Min(j.Length, AlongJ(j, q)));
@@ -857,6 +869,10 @@ namespace LoadManager
             {
                 var near = joists.Select((j, i) => (j, i)).Where(t => AlongJ(t.j, p.where) >= -Bearing && AlongJ(t.j, p.where) <= t.j.Length + Bearing)
                                  .Select(t => (t.i, off: (t.j.AlongX ? p.where.Y : p.where.X) - t.j.Line)).ToList();
+                var ways = joists.Where(j => AlongJ(j, p.where) >= -Bearing && AlongJ(j, p.where) <= j.Length + Bearing).Select(j => j.AlongX).Distinct().ToList();
+                near.AddRange(under.Select((w, k) => (w, k)).Where(t => ways.Contains(t.w.alongX))
+                                   .Where(t => { double u = t.w.alongX ? p.where.X : p.where.Y; return u >= t.w.lo - Bearing && u <= t.w.hi + Bearing; })
+                                   .Select(t => (-(t.k + 1), (t.w.alongX ? p.where.Y : p.where.X) - t.w.line)));
                 var on = near.Where(t => Math.Abs(t.off) <= Bearing).OrderBy(t => Math.Abs(t.off)).ToList();
                 if (on.Count > 0) { On(on[0].i, p.where, p.load, p.from); p.carried(); continue; }
                 var below = near.Where(t => t.off < 0).OrderByDescending(t => t.off).ToList();
@@ -879,7 +895,9 @@ namespace LoadManager
                 double s0 = wx ? a.Start.X : a.Start.Y, dir = (wx ? a.End.X - a.Start.X : a.End.Y - a.Start.Y) >= 0 ? 1 : -1;
                 var cross = joists.Select((j, i) => (j, i)).Where(t => t.j.AlongX != wx)
                                   .Where(t => { double u = AlongJ(t.j, wx ? new Point2(t.j.Line, c) : new Point2(c, t.j.Line)); return u >= -Bearing && u <= t.j.Length + Bearing; })
-                                  .Select(t => (t.i, at: (t.j.Line - s0) * dir)).Where(t => t.at >= -1e-6 && t.at <= la + 1e-6)
+                                  .Select(t => (t.i, at: (t.j.Line - s0) * dir))
+                                  .Concat(under.Select((w, k) => (w, k)).Where(t => t.w.alongX != wx && c >= t.w.lo - Bearing && c <= t.w.hi + Bearing).Select(t => (i: -(t.k + 1), at: (t.w.line - s0) * dir)))
+                                  .Where(t => t.at >= -1e-6 && t.at <= la + 1e-6)
                                   .GroupBy(t => Math.Round(t.at, 6)).Select(g => g.First()).OrderBy(t => t.at).ToList();
                 var runs = new List<List<(int i, double at)>>();
                 foreach (var t in cross)

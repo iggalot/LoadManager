@@ -234,7 +234,7 @@ namespace LoadManager.Tests
 
             var wall = FreeBody.Of(b, s, path, sw.Id);
             var points = wall.Of(FreeBodyPart.Internal).Where(f => f.Other == roof && !f.IsLine).ToList();
-            Assert.AreEqual(16, points.Count, "a rafter every 2 ft, 0 to 30");
+            Assert.AreEqual(16, points.Count, "a rafter every 2 ft from 2 to 28, the deck's edge on the W and E walls at 0 and 30 (no rafter on a wall: owner 2026-11-16)");
             CollectionAssert.AreEqual(Enumerable.Range(0, 16).Select(k => 2.0 * k).ToList(), points.Select(f => System.Math.Round(f.A, 6)).ToList());
             var mid = points.Single(f => System.Math.Abs(f.A - 14) < 1e-6);
             Assert.AreEqual(2 * line.At(14).Dead, mid.Load.Dead, Tol, "2 ft of the line");
