@@ -764,6 +764,26 @@ namespace LoadManager
                     Part = FreeBodyPart.Internal, What = $"{p.Source} under its {p.From}", Member = fb.Id, Other = p.Source, Z = z, Load = ServiceLoad.Of(p.Load), Up = true,
                     PlanStart = p.Where, PlanEnd = p.Where,
                 });
+            // each sloped brace's couple (owner 2026-11-15, the company standard's 30° throw): the load path takes its force
+            // straight down, from its top on the member it holds to its foot on what it lands on, so its vertical pair is not
+            // in line: V × run, carried by its thrust (H = V × run / rise, along it) through the roof's sheathing and the
+            // ceiling to the walls, which this vertical account does not trace. Shown so the roof's free body is complete.
+            if (path.Roof != null)
+            {
+                int n = 0; double most = 0;
+                foreach (var m in path.Roof.Members)
+                    foreach (var x in m.Supports.Where(x => x.IsBrace && x.R != null && x.BraceRun > 1e-6))
+                    {
+                        var top = m.At(x.At);
+                        if (Math.Sqrt((top.X - x.Where.X) * (top.X - x.Where.X) + (top.Y - x.Where.Y) * (top.Y - x.Where.Y)) < 1e-6) continue;
+                        var v = ServiceLoad.Of(new PointLoad { Dead = x.R[0], Live = x.R[1], RoofLive = x.R[2], Snow = x.R[3], Wind = x.R.Length > 4 ? x.R[4] : 0 });
+                        string what = $"{x.Name ?? "brace"} under {m.Id}, to {x.On}: its slope's couple (thrust {x.BraceRun / x.BraceRise:0.##} × its force, to the walls through the sheathing and the ceiling)";
+                        fb.Forces.Add(new FreeBodyForce { Part = FreeBodyPart.Internal, What = what + ", at its top", Member = fb.Id, Z = z, Load = v, Up = true, PlanStart = top, PlanEnd = top });
+                        fb.Forces.Add(new FreeBodyForce { Part = FreeBodyPart.Internal, What = what + ", at its foot", Member = fb.Id, Z = z, Load = v, Up = false, PlanStart = x.Where, PlanEnd = x.Where });
+                        n++; most = Math.Max(most, Math.Abs(x.R.Take(4).Sum()) * Math.Sqrt((top.X - x.Where.X) * (top.X - x.Where.X) + (top.Y - x.Where.Y) * (top.Y - x.Where.Y)));
+                    }
+                if (n > 0) fb.Notes.Add($"{n} sloped brace{(n == 1 ? "" : "s")}: each one's vertical pair is {(n == 1 ? "its" : "their")} couple V × run (up to {most:#,0} lb·ft), carried by the thrust along the brace into the roof's sheathing and the ceiling; the walls' vertical reactions do not include that thrust's share.");
+            }
             if (!path.PlateLoads.Any(x => x.LevelId == lv.Id)) fb.Notes.Add("The load path has no roof plates (nothing drawn under the roof).");
             return fb;
         }

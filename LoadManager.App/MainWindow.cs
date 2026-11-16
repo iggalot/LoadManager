@@ -571,9 +571,6 @@ namespace LoadManager.App
             var s = LoadSection.Read(B);
             lateral = LateralSection.Read(B);
             string why = windWhy;
-            // a gable whose heels' nails do not fit gets a ridge beam (owner 2026-11-13; not saved: the design's, as the hub's)
-            string forced = WoodFraming.RidgeForcing.Apply(B, s);
-            if (forced != null) Log.Warning("Roof", "The roof: " + forced, null);
             foundation = FoundationCheck.Analyze(B, s, windCases, cladding, lateral, method, out loadPath, out uplift, ref why); // the hub's check runs the same
             beamHealth = BeamHealth(s);
             resultsStamp++;

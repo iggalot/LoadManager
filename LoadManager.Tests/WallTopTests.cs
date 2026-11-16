@@ -26,6 +26,12 @@ namespace LoadManager.Tests
             b.AddDiaphragm(top, new Rect2(32, 28, 56, 52)).Offset = -1;   // its ceiling 1 ft lower
             var south = b.AddWall(g, top, 0, 0, 56, 0);
             var wing = b.AddWall(g, top, 32, 52, 56, 52);
+            // the rest of the L, so every rafter is held at both ends (owner 2026-11-15)
+            b.AddWall(g, top, 0, 0, 0, 28);
+            b.AddWall(g, top, 0, 28, 56, 28);   // the main block's north wall, its rafters on it where the wing meets it
+            b.AddWall(g, top, 56, 0, 56, 28);
+            b.AddWall(g, top, 56, 28, 56, 52);
+            b.AddWall(g, top, 32, 28, 32, 52);
             b.Roof = new Roof
             {
                 Shape = RoofShape.Hip, Pitch = Math.Atan(0.5) * 180 / Math.PI, Ridge = RidgeAxis.WestEast, Overhang = 1.5,

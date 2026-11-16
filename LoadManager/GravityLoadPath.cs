@@ -325,8 +325,8 @@ namespace LoadManager
             public List<ModelIssue> ModelErrors { get; } = new List<ModelIssue>();
             public bool Calculated => ModelErrors.Count == 0;
             /// <summary>
-            /// A sectioned roof's statics (hips, valleys, wings, dormers; owner 2026-11-12): every rafter, pair, hip, valley, header
-            /// and ridge board with its loads and reactions by kind (sets D, L, Lr, S, W); null for a gable or a flat roof.
+            /// A sloped roof's statics (owner 2026-11-12; every sloped roof, 2026-11-15): every rafter, hip, valley, header, ridge beam,
+            /// purlin and ceiling beam with its loads and reactions by kind (sets D, L, Lr, S, W); null for a flat roof.
             /// </summary>
             public RoofStatics Roof { get; set; }
             /// <summary>What the roof's members put on the walls, beams and columns as points (a hip's or valley's foot, a column under a rafter): the roof's free body.</summary>
@@ -713,7 +713,7 @@ namespace LoadManager
         /// A sectioned roof's load path (owner 2026-11-12: hips, valleys, wings, dormers): no plate across a ridge but its own
         /// statics (<see cref="RoofStatics"/>): each rafter its strip of the roof (the dead load on its own face's slope, 1 / cos θ,
         /// with the framing's weight; Lr and S on plan; the zones' where they are; the uplift pass's wind where it acts), the
-        /// commons paired across the ridge, the jacks on the hips and valleys, the hips on the ridge board, a dormer on the roof
+        /// commons on the ridge beam (owner 2026-11-15: a girder, never a pair), the jacks on the hips and valleys, the hips on the ridge beam, the braces on what they land on, a dormer on the roof
         /// under it, all of it passed down. A rafter landing on a wall or beam is a step its strip's width along it (in its
         /// profile); a hip's or valley's foot, and whatever lands on a column, a point (a landing, the roof's ID its source). Each
         /// face a plate load (its resultant for the roof's free body), and one account of the roof: applied against carried.

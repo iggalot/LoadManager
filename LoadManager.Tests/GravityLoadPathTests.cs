@@ -138,9 +138,10 @@ namespace LoadManager.Tests
         }
 
         /// <summary>
-        /// Gable, ridge W-E, 2 ft eaves: rafters span S-N; the south wall takes the 2 ft eave and half of 20 ft = 12 ft. The dead
-        /// load is on the slope (owner 2026-11-12): 15 psf / cos 20° on plan, and the rafters' own weight (now laid out, 2x10 at
-        /// 24") the same way.
+        /// Gable, ridge W-E, 2 ft eaves: rafters span S-N, each from its 2 ft eave over the south wall to the ridge beam (owner
+        /// 2026-11-15: the ridge a girder), 12 ft on plan with the wall 2 ft in: the wall takes w × 12 × 6 / 10 = 7.2 w, w at
+        /// 1 ft of wall. The dead load is on the slope (owner 2026-11-12): 15 psf / cos 20° on plan, and the rafters' own weight
+        /// (2x10 at 24") the same way.
         /// </summary>
         [TestMethod]
         public void GableRoof_RaftersAcrossTheRidge_WithTheEaves()
@@ -153,15 +154,17 @@ namespace LoadManager.Tests
             var rs = r[GravityLoadPath.Key(s.Id, l2.Id)];
             double k = 1 / Math.Cos(20 * Math.PI / 180), Dr = 15 * k + F(b, l2);
             Assert.AreEqual(SpeciesInfo.WeightPlf(Species.DouglasFirLarch, "2x10") / 2 * k, F(b, l2), 1e-9, "the rafters on the slope");
-            Assert.AreEqual(12, rs.TributaryMax, Tol);
-            Assert.AreEqual(12 * Dr, rs.Load.Dead, Tol);
+            Assert.AreEqual(7.2 * Dr, rs.Load.Dead, 1e-6);
+            Assert.AreEqual(7.2 * Dr, rs.FromLevelProfile.At(15).Dead, 1e-6, "a common rafter's");
             Assert.AreEqual(0, rs.Notes.Count);                        // the eave is no surprise
-            // the W wall along the rafters: its edge rafter (1 ft) and the 2 ft rake eave beside it, 3 ft × 15 = 45 plf; the rake
-            // corners past its ends (2 × 2 ft each side) on its last foot: 4 sq ft more a foot there, 7 ft × 15 = 105; in all
-            // 15 × (3 × 20 + 2 × 4) = 1020 lb, none dropped (owner 2026-11-11)
+            // the W wall along the rafters: its edge rafter's strip, 1 ft and the 2 ft rake eave beside it, over the rafters' 24 ft
+            // on plan (eave to eave), 72 sq ft, none dropped (owner 2026-11-11); the ridge beam's end and its braces' ceiling beam
+            // land on it as points
             var rw = r[GravityLoadPath.Key(w.Id, l2.Id)];
-            Assert.AreEqual(7 * Dr, rw.Load.Dead, 1e-6);
-            Assert.AreEqual(68 * Dr, rw.FromLevelProfile.Total().Dead, 1e-6);
+            Assert.AreEqual(72 * Dr, rw.FromLevelProfile.Total().Dead, 1e-6);
+            Assert.IsTrue(r.RoofPoints.Any(p => p.Source == w.Id && p.From.StartsWith("ridge beam")));
+            // all 34 × 24 = 816 sq ft of the roof lands
+            Assert.AreEqual(816 * Dr, r.Roof.Landings.Sum(x => x.P[0]), 1e-6);
             Assert.IsTrue(r.AreaChecks.All(x => x.Ok), string.Join("; ", r.AreaChecks));
         }
 
@@ -169,7 +172,7 @@ namespace LoadManager.Tests
         /// The ceiling under a gable (owner 2026-11-12): the roof level's diaphragm at the wall tops, its framing areas the ceiling
         /// joists, separate from the roof above, loaded by the Load Manager's ceiling entry (D 8, attic L 10 psf) and their own
         /// weight (2x6 at the rafters' 24"). Framed S-N: the south wall takes half of 20 ft, 10 ft of it, on top of the roof's
-        /// 12 ft. Framed W-E: the south wall takes none of it. Turned off (a vault): none anywhere.
+        /// 7.2 ft (its rafters on the wall and the ridge beam). Framed W-E: the south wall takes none of it. Turned off (a vault): none anywhere.
         /// </summary>
         [TestMethod]
         public void GableCeiling_ItsOwnDiaphragmFraming_ToTheWalls()
@@ -185,13 +188,13 @@ namespace LoadManager.Tests
             Assert.AreEqual(cj, FramingWeight.CeilingPsfOn(b, l2), 1e-12);
 
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
-            Assert.AreEqual(12 * Dr, r[GravityLoadPath.Key(s.Id, l2.Id)].Load.Dead, Tol, "no ceiling entered: the roof alone");
+            Assert.AreEqual(7.2 * Dr, r[GravityLoadPath.Key(s.Id, l2.Id)].Load.Dead, 1e-6, "no ceiling entered: the roof alone (its rafters on the wall and the ridge beam)");
             Assert.IsTrue(r.Notes.Any(x => x.Contains("ceiling") && x.Contains("not entered")), string.Join(" | ", r.Notes));
 
             Assert.IsTrue(LoadSection.SetCeiling(b, l2.Id, new AreaLoad { Dead = 8, Live = 10 }));
             r = GravityLoadPath.Run(b, LoadSection.Read(b));
             var rs = r[GravityLoadPath.Key(s.Id, l2.Id)];
-            Assert.AreEqual(12 * Dr + 10 * (8 + cj), rs.Load.Dead, Tol);
+            Assert.AreEqual(7.2 * Dr + 10 * (8 + cj), rs.Load.Dead, 1e-6);
             Assert.AreEqual(10 * 10, rs.Load.Live, Tol);
             Assert.IsTrue(r.AreaChecks.All(x => x.Ok), string.Join("; ", r.AreaChecks));
             Assert.IsTrue(r.AreaChecks.Any(x => x.Framing == "ceiling joists S-N"));

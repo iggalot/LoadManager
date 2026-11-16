@@ -98,7 +98,7 @@ namespace LoadManager.Wpf
                 root.Children.Add(row);
                 root.Children.Add(new TextBlock
                 {
-                    Text = "The ceiling joists carry it (Model defaults: their size), each the tie of its rafter pair; the roof's dead load above stays the roof's own. " +
+                    Text = "The ceiling joists carry it (Model defaults: their size); they tie nothing (the rafters hang on the ridge beam), and the roof's dead load above stays the roof's own. " +
                            "ASCE 7-22 Table 4.3-1: an uninhabitable attic 10 psf without storage, 20 psf with. Both blank: not entered, and the ceiling joists are NOT DESIGNED.",
                     TextWrapping = TextWrapping.Wrap, MaxWidth = 760, Foreground = Muted, Margin = new Thickness(0, 2, 0, 0),
                 });
