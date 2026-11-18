@@ -323,12 +323,14 @@ namespace LoadManager.Tests
         }
 
         /// <summary>
-        /// A column standing on the floor between two joists (owner 2026-11-12): at x = 15, between the joists at 14.67 and 16 ft,
-        /// 1/3 ft from the first and 1 ft from the second: 3/4 of it on the first, 1/4 on the second (the lever rule), each
-        /// 10 ft along its 20 ft span, half on the S wall and half on the N. It carries a roof beam's end (x = 15, from the S wall).
+        /// A column standing on the floor's joists (owner 2026-11-18, FLOOR-FRAMING-RULES J8: "you're not bearing a colunmn on a
+        /// floor or ceiling joist ... If you have a joist supporting a column, that joist needs to be changed to a beam"; it
+        /// replaces the 2026-11-12 lever rule for columns). At x = 15, mid-span of the 20 ft S-N joists, carrying a roof beam's
+        /// end: the model is refused (no design without a valid model). The joist line under it made a beam, S wall to N wall:
+        /// the column bears on that beam, at mid-span, P/2 to each wall.
         /// </summary>
         [TestMethod]
-        public void ColumnBetweenTwoJoists_TheLeverRule()
+        public void AColumnOnTheJoists_Refused_OnTheBeamUnderIt_HalfToEachWall()
         {
             var b = Building.New("Post");
             b.Roof.Shape = RoofShape.Flat;
@@ -350,16 +352,19 @@ namespace LoadManager.Tests
             b.AddBeam(rf, 15, 10, 15, 20);
             LoadSection.SetLevel(b, rf.Id, new AreaLoad { Dead = 10 });
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
+            Assert.IsFalse(r.Calculated, "a column on the joists: the model is refused");
+            Assert.IsTrue(r.ModelErrors.Any(e => e.Code == "ColumnNotHeld" && e.Message.Contains("never bears on a joist")), string.Join(" | ", r.ModelErrors.Select(e => e.Message)));
+            var under = b.AddBeam(l2, 15, 0, 15, 20);                   // the joist under it made a beam (J8)
+            r = GravityLoadPath.Run(b, LoadSection.Read(b));
             Assert.IsTrue(r.Calculated, string.Join(" | ", r.ModelErrors.Select(e => e.Message)));
             var cl = r.Columns[c.Id];
             double P = cl.Load.Dead;
             Assert.IsTrue(P > 0);
-            Assert.AreEqual(l2.Id, cl.BaseOn, "on the joists");
-            var j1 = r.Joists.Single(j => System.Math.Abs(j.Start.X - 44.0 / 3) < 1e-6);
-            var j2 = r.Joists.Single(j => System.Math.Abs(j.Start.X - 16) < 1e-6);
-            Assert.AreEqual(0.75 * P, j1.Points.Single().Load.Dead, 1e-6);
-            Assert.AreEqual(0.25 * P, j2.Points.Single().Load.Dead, 1e-6);
-            Assert.AreEqual(0.375 * P, j1.Supports.Single(x => x.On == s.Id).Reaction.Dead, 1e-6, "half of 3/4, at mid-span");
+            Assert.AreEqual(under.Id, cl.BaseOn, "on the beam");
+            Assert.IsFalse(r.Joists.Any(j => j.Points.Any()), "no joist carries it");
+            var rb = r.Beams[under.Id];
+            Assert.IsTrue(rb.StartReaction.Dead >= P / 2 - 1e-6 && rb.EndReaction.Dead >= P / 2 - 1e-6, $"P/2 = {P / 2} at each end at least (with the floor's own load): {rb.StartReaction.Dead}, {rb.EndReaction.Dead}");
+            Assert.AreEqual(rb.StartReaction.Dead, rb.EndReaction.Dead, 1e-6, "symmetric: P at mid-span");
             var g = GravityBalance.Run(b, LoadSection.Read(b), r);
             Assert.AreEqual(0, g.Problems.Count, string.Join("\n", g.Problems.Select(p => p.Message)));
         }
