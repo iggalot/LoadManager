@@ -107,7 +107,7 @@ namespace LoadManager.Tests
             LoadSection.SetLevel(b, rf.Id, new AreaLoad { Dead = 15, Snow = 30 });
             LoadSection.SetWallDead(b, 10);
             double Dr = D15(b, rf), D2 = 12 + FramingWeight.PsfOn(b, l2);
-            double s1Dead = 6 * D2 + 10 * Dr + 90;                     // 312 without the framing
+            double s1Dead = 6 * D2 + 10 * Dr + 10 * (9 - 0.75 / 12);   // S2's own weight to the roof deck's underside (HEIGHTS-RULES H1)
             var r = GravityLoadPath.Uplift(b, LoadSection.Read(b), Uniform(-30));
             var top = r[GravityLoadPath.Key(s2.Id, rf.Id)].Load;
             Assert.AreEqual(10 * Dr, top.Dead, Tol);
@@ -117,8 +117,8 @@ namespace LoadManager.Tests
             Assert.AreEqual(-300, a.Wind, Tol);
             Assert.AreEqual(0.6 * s1Dead - 180, a.Net, Tol);
             var f = r.Foundation.Single(x => x.Id == s1.Id).Line;
-            Assert.AreEqual(s1Dead + 100, f.Dead, Tol);
-            Assert.AreEqual(0.6 * (s1Dead + 100) - 180, f.Net, Tol);
+            Assert.AreEqual(s1Dead + 10 * (10 - 0.75 / 12), f.Dead, Tol);   // and S1's own, to Level 2's deck
+            Assert.AreEqual(0.6 * (s1Dead + 10 * (10 - 0.75 / 12)) - 180, f.Net, Tol);
         }
 
         /// <summary>

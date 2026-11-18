@@ -11,6 +11,8 @@ namespace LoadManager.Tests
     public class FreeBodyTests
     {
         private const double Tol = 1e-6;
+        /// <summary>The floor deck (ft): a wall stops at the deck's underside of the level over it (BuildingModel docs/HEIGHTS-RULES.md H1, 2026-11-17).</summary>
+        private const double Deck = 0.75 / 12;
 
         /// <summary>
         /// A wall from the ground to the roof (19 ft), 30 ft long, Level 2 at 10 ft. Level 2 D 12 psf over 6 ft: 72 plf;
@@ -46,12 +48,12 @@ namespace LoadManager.Tests
             Assert.IsTrue(roof.Count > 0 && roof.All(f => f.Other == FreeBody.RoofMember(b) && !f.Up && System.Math.Abs(f.Z - 19) < Tol),
                 "the roof bears on it, at its rafters: pairs with the roof's free body");
             Assert.AreEqual(10 * Dr * 30, fb.Total(FreeBodyPart.Internal, null), Tol, "150 plf × 30 ft, and the rafters");
-            Assert.AreEqual(5700, fb.Total(FreeBodyPart.Weight, null), Tol);
+            Assert.AreEqual(10 * 30 * (19 - Deck), fb.Total(FreeBodyPart.Weight, null), Tol, "to the roof deck's underside");
             var sup = fb.Of(FreeBodyPart.Support).Single();
             Assert.AreEqual(0, sup.Z, Tol);
-            Assert.AreEqual(6 * D2 + 10 * Dr + 190, sup.Load.Dead, Tol);
+            Assert.AreEqual(6 * D2 + 10 * Dr + 10 * (19 - Deck), sup.Load.Dead, Tol);
             Assert.IsTrue(sup.Up);
-            Assert.AreEqual((6 * D2 + 10 * Dr) * 30 + 5700, fb.Total(FreeBodyPart.Support, null), Tol);
+            Assert.AreEqual((6 * D2 + 10 * Dr) * 30 + 10 * 30 * (19 - Deck), fb.Total(FreeBodyPart.Support, null), Tol);
             Assert.AreEqual(0, fb.Imbalance(null), Tol);
             var c = fb.Combinations(DesignMethod.Asd);
             Assert.IsTrue(c.Count > 0);
@@ -87,8 +89,8 @@ namespace LoadManager.Tests
             LoadSection.SetWallDead(b, 10);
             var s = LoadSection.Read(b);
             double D2 = 10 + FramingWeight.PsfOn(b, l2), Dr = 10 + FramingWeight.PsfOn(b, rf);
-            double inDL = 30 * 10 * D2 + 12000 + (10 * Dr + 100) * 10;   // the floor's D, its L, the wall's D over 10 ft
-            double end = 15 * 10 * D2 + (10 * Dr + 100) * 10 / 2;         // D at each end
+            double inDL = 30 * 10 * D2 + 12000 + (10 * Dr + 10 * (10 - Deck)) * 10;   // the floor's D, its L, the wall's D over 10 ft (to the roof deck's underside)
+            double end = 15 * 10 * D2 + (10 * Dr + 10 * (10 - Deck)) * 10 / 2;         // D at each end
 
             var fb = FreeBody.Of(b, s, null, bm.Id);
             Assert.AreEqual("beam", fb.Kind);
@@ -182,7 +184,8 @@ namespace LoadManager.Tests
                     // (2000 x 12 + 1200 x 17) / 3200 = 13.875 ft (the largest over the wall, 500 plf x 10 ft at 15 ft, was 5000 lb);
                     // the rafters' own weight Fr (psf) is added to the zone's and the roof's D alike (owner 2026-11-12)
                     double fr = 10 * FramingWeight.PsfOn(b, rf);
-                    double a4 = 4 * (500 + fr), a6 = 6 * (200 + fr);
+                    double w = 10 * (10 - Deck);   // the wall's own, to the roof deck's underside (HEIGHTS-RULES H1)
+                    double a4 = 4 * (400 + w + fr), a6 = 6 * (100 + w + fr);
                     Assert.AreEqual(a4 + a6, onBeam, Tol, "D: the wall on the beam");
                     Assert.AreEqual((a4 * 12 + a6 * 17) / (a4 + a6), moOn / onBeam, 1e-6, "D: where it sits");
                 }

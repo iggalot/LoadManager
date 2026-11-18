@@ -418,8 +418,8 @@ namespace LoadManager.App
         {
             Point2 nrm = new Point2(1, 0);
             if (m.Length > 0) nrm = new Point2(-(m.End.Y - m.Start.Y) / m.Length, (m.End.X - m.Start.X) / m.Length);
-            if (m.Kind == "wall") return (m.Top - Building3DView.SlabThickness, m.Bottom, nrm);
-            if (m.Kind == "beam") { double t = m.Top - Building3DView.SlabThickness; return (t, t - Building3DView.BeamDepth, nrm); }
+            if (m.Kind == "wall") return (m.Top, m.Bottom, nrm);   // its top the deck's underside already (BuildingModel docs/HEIGHTS-RULES.md H1)
+            if (m.Kind == "beam") { double t = B.Find(m.Id) is BuildingModel.Model.Beam bm ? Building3DView.BeamTop(B, bm) : m.Top; return (t, t - Building3DView.BeamDepth, nrm); }
             if (m.Kind == "roof" || m.Kind == "joists") return (m.Top, m.Top - Building3DView.SlabThickness, new Point2(0, 0));
             var col = B.Find(m.Id) as BuildingModel.Model.Column;
             return (col != null ? Building3DView.ColumnTop(B, col) : m.Top, m.Bottom, new Point2(1, 0));
@@ -486,7 +486,7 @@ namespace LoadManager.App
                 {
                     // onto the top where it lands at the member's top; at a level it passes, onto the top of the story below
                     bool atTop = m.Kind == "beam" || Math.Abs(f.Z - m.Top) < 1e-6;
-                    Draw(f, atTop ? top : f.Z - Building3DView.SlabThickness, true);
+                    Draw(f, atTop ? top : f.Z - (B.Defaults?.FloorDeckThickness ?? 0) / 12, true);   // under the floor's deck (HEIGHTS-RULES H1)
                 }
 
                 // a negative one (the roof's wind lifting the top, the foundation pulling it down) the other way: from the face, away from it
@@ -528,7 +528,7 @@ namespace LoadManager.App
             double baseZ = m.Bottom;
             foreach (var lv in BuildingModel.Model.BuildingQueries.LevelsAlong(B, w))
             {
-                double h = BuildingModel.Model.WallTops.WallTopAt(B, w, lv) - baseZ - Building3DView.SlabThickness;
+                double h = BuildingModel.Model.WallTops.WallTopAt(B, w, lv) - baseZ;   // to the deck's underside (HEIGHTS-RULES H1)
                 if (h > 1)
                 {
                     var f = WoodFraming.WallFraming.Build(m.Length, h, B.StudSizeOf(w, lv.Id), B.StudSpacingOf(w, lv.Id), 0);

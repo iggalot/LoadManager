@@ -17,6 +17,8 @@ namespace LoadManager.Tests
     public class GravityLoadPathTests
     {
         private const double Tol = 1e-9;
+        /// <summary>The floor deck (ft): a wall stops at the deck's underside of the level over it (BuildingModel docs/HEIGHTS-RULES.md H1, 2026-11-17).</summary>
+        private const double Deck = 0.75 / 12;
 
         /// <summary>The level's joists' or flat-roof rafters' own weight (psf), added to the dead load entered (owner 2026-11-12).</summary>
         private static double F(Building b, Level lv) => FramingWeight.PsfOn(b, lv);
@@ -105,12 +107,12 @@ namespace LoadManager.Tests
             Assert.AreEqual(10 * Dr, top.Dead, Tol); Assert.AreEqual(200, top.RoofLive, Tol); Assert.AreEqual(300, top.Snow, Tol);
             var a = r[GravityLoadPath.Key(s1.Id, l2.Id)];
             Assert.AreEqual(6 * D2, a.FromLevel.Dead, Tol);
-            Assert.AreEqual(6 * D2 + 10 * Dr + 90, a.Load.Dead, Tol);
+            Assert.AreEqual(6 * D2 + 10 * Dr + 10 * (9 - Deck), a.Load.Dead, Tol);
             Assert.AreEqual(240, a.Load.Live, Tol);
             Assert.AreEqual(200, a.Load.RoofLive, Tol);
             Assert.AreEqual(300, a.Load.Snow, Tol);
             CollectionAssert.Contains(a.Above, s2.Id);
-            Assert.AreEqual(4 * D2 + 10 * Dr + 90, r[GravityLoadPath.Key(n1.Id, l2.Id)].Load.Dead, Tol);    // 48 + 150 + 90, with the framing
+            Assert.AreEqual(4 * D2 + 10 * Dr + 10 * (9 - Deck), r[GravityLoadPath.Key(n1.Id, l2.Id)].Load.Dead, Tol);    // 48 + 150 + the wall (9 ft less the roof deck), with the framing
             Assert.AreEqual(400, r[GravityLoadPath.Key(i1.Id, l2.Id)].Load.Live, Tol);    // 10 ft × 40, nothing above
             Assert.AreEqual(0, r.Notes.Count);
         }
@@ -134,6 +136,7 @@ namespace LoadManager.Tests
             double D2 = 12 + F(b, l2), Dr = 15 + F(b, rf);         // with the joists' and rafters' own weight
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
             Assert.AreEqual(10 * Dr, r[GravityLoadPath.Key(s.Id, rf.Id)].Load.Dead, Tol);
+            // its studs run on through the floor: the story above 9 ft, from where the one below stops (HEIGHTS-RULES H1)
             Assert.AreEqual(6 * D2 + 10 * Dr + 90, r[GravityLoadPath.Key(s.Id, l2.Id)].Load.Dead, Tol);
         }
 
@@ -260,7 +263,8 @@ namespace LoadManager.Tests
                 b.AddWall(l2, rf, x0, y0, x1, y1);
             var odd = b.AddWall(l2, rf, 0, 8, 30, 8);                 // no wall under it at y = 8: on the joists
             LoadSection.SetWallDead(b, 10);
-            double fr = FramingWeight.PsfOn(b, rf), total = 2700 + 280 * fr, line = 90 + 10 * fr;
+            // the wall 9 ft less the roof deck (it stops at its underside, HEIGHTS-RULES H1): 89.375 plf, 2681.25 lb
+            double fr = FramingWeight.PsfOn(b, rf), wplf = 10 * (9 - Deck), total = 30 * wplf + 280 * fr, line = wplf + 10 * fr;
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
             Assert.IsTrue(r.Calculated, string.Join(" | ", r.ModelErrors.Select(e => e.Message)));
             Assert.IsFalse(r.Notes.Any(x => x.StartsWith(odd.Id)), "carried, not lost: " + string.Join(" | ", r.Notes));
@@ -436,7 +440,8 @@ namespace LoadManager.Tests
             LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 10, Live = 40 });
             LoadSection.SetWallDead(b, 10);
             double Dr = 10 + F(b, rf), D2 = 10 + F(b, l2);
-            double end = 15 * 10 * D2 + (10 * Dr + 100) * 10 / 2;         // the floor's 10 ft over 30 ft, and I over 10 ft, half each end
+            double wall = 10 * (10 - Deck);   // a wall's own, 10 psf to the deck's underside over it (HEIGHTS-RULES H1)
+            double end = 15 * 10 * D2 + (10 * Dr + wall) * 10 / 2;         // the floor's 10 ft over 30 ft, and I over 10 ft, half each end
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
 
             Assert.AreEqual(10 * Dr, r[GravityLoadPath.Key(i.Id, rf.Id)].Load.Dead, Tol);
@@ -445,7 +450,7 @@ namespace LoadManager.Tests
             Assert.AreEqual(i.Id, p.From);
             Assert.AreEqual(10, p.A, Tol);
             Assert.AreEqual(20, p.B, Tol);
-            Assert.AreEqual(10 * Dr + 100, p.Load.Dead, Tol);
+            Assert.AreEqual(10 * Dr + wall, p.Load.Dead, Tol);
             Assert.AreEqual(end, rb.StartReaction.Dead, Tol);
             Assert.AreEqual(end, rb.EndReaction.Dead, Tol);
             Assert.AreEqual(6000, rb.StartReaction.Live, Tol);
@@ -455,7 +460,7 @@ namespace LoadManager.Tests
             Assert.AreEqual(6000, col.Load.Live, Tol);
             Assert.AreEqual(1000, col.Load.RoofLive, Tol);
             var rs = r[GravityLoadPath.Key(s1.Id, l2.Id)];
-            Assert.AreEqual(5 * D2 + 10 * Dr + 100, rs.Load.Dead, Tol);
+            Assert.AreEqual(5 * D2 + 10 * Dr + wall, rs.Load.Dead, Tol);
             Assert.AreEqual(200, rs.Load.Live, Tol);
             Assert.AreEqual(200, rs.Load.RoofLive, Tol);
             Assert.IsFalse(r.Notes.Any(x => x.StartsWith(i.Id)));       // it stands on the beam
@@ -464,11 +469,11 @@ namespace LoadManager.Tests
             // ASD is D + L + Lr (IBC 16-1) = 750 plf (ASCE 4a: 350 + 150 + 150 = 650). C1: 2500 + 6000 + 1000 = 9500 lb.
             var fs = r.Foundation.Single(x => x.Id == s1.Id);
             Assert.IsTrue(fs.IsWall);
-            Assert.AreEqual(5 * D2 + 10 * Dr + 200, fs.Line.Dead, Tol);
+            Assert.AreEqual(5 * D2 + 10 * Dr + 2 * wall, fs.Line.Dead, Tol);
             Assert.AreEqual(200, fs.Line.Live, Tol);
             var most = LoadCombinations.Largest(fs.Line).Value;
             Assert.AreEqual("D + L + Lr", most.combination.Name);
-            Assert.AreEqual(5 * D2 + 10 * Dr + 200 + 200 + 200, most.total, Tol);
+            Assert.AreEqual(5 * D2 + 10 * Dr + 2 * wall + 200 + 200, most.total, Tol);
             var fc = r.Foundation.Single(x => x.Id == c1.Id);
             Assert.IsFalse(fc.IsWall);
             Assert.AreEqual(end + 6000 + 1000, LoadCombinations.Largest(fc.Point).Value.total, Tol);
@@ -606,8 +611,9 @@ namespace LoadManager.Tests
             Assert.IsTrue(r[GravityLoadPath.Key(s2.Id, rf.Id)].Entered);
             var rs = r[GravityLoadPath.Key(s1.Id, l2.Id)];
             Assert.IsFalse(rs.Entered);
-            Assert.AreEqual(1150 + 5 * F(b, l2), rs.Load.Dead, Tol);
-            Assert.AreEqual(1250 + 5 * F(b, l2), r.Foundation.Single(f => f.Id == s1.Id).Line.Dead, Tol);
+            // 1000 entered, S2's own 10 psf to the roof deck's underside, 5 ft of floor at 10 psf (HEIGHTS-RULES H1)
+            Assert.AreEqual(1000 + 10 * (10 - Deck) + 50 + 5 * F(b, l2), rs.Load.Dead, Tol);
+            Assert.AreEqual(1000 + 20 * (10 - Deck) + 50 + 5 * F(b, l2), r.Foundation.Single(f => f.Id == s1.Id).Line.Dead, Tol);
         }
 
         // ------------------------------------------------------------------ load zones

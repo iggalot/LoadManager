@@ -58,11 +58,12 @@ namespace LoadManager.Tests
             Assert.AreEqual(10 * D, p.At(22).Dead, Tol);
             Assert.AreEqual(2, p.Steps.Count);
             Assert.AreEqual(15, p.Steps[0].B, 0.26);       // sampled every 0.25 ft
+            double own = 10 * (10 - 0.75 / 12);            // its own weight to the roof deck's underside (HEIGHTS-RULES H1)
             var f = r.Foundation.Single(x => x.Id == s.Id);
-            Assert.AreEqual(6 * D + 100, f.Profile.At(7).Dead, Tol);
-            Assert.AreEqual(10 * D + 100, f.Profile.At(22).Dead, Tol);
+            Assert.AreEqual(6 * D + own, f.Profile.At(7).Dead, Tol);
+            Assert.AreEqual(10 * D + own, f.Profile.At(22).Dead, Tol);
             Assert.AreEqual(f.Line.Dead, f.Profile.Most().Dead, Tol);   // the largest is the line load
-            Assert.AreEqual((6 * D + 100) * 15 + (10 * D + 100) * 15, f.Profile.Total().Dead, 0.26 * 60);
+            Assert.AreEqual((6 * D + own) * 15 + (10 * D + own) * 15, f.Profile.Total().Dead, 0.26 * 60);
         }
 
         /// <summary>
@@ -90,7 +91,7 @@ namespace LoadManager.Tests
             var r = GravityLoadPath.Run(b, LoadSection.Read(b));
             var a = r[GravityLoadPath.Key(s1.Id, l2.Id)];
             Assert.AreEqual(0, a.FromAboveProfile.At(10).Dead, Tol);
-            Assert.AreEqual(5 * (15 + FramingWeight.PsfOn(b, rf)) + 90, a.FromAboveProfile.At(25).Dead, Tol);   // the roof 10 ft deep spans S-N: 5 ft on it, 75 plf and the rafters
+            Assert.AreEqual(5 * (15 + FramingWeight.PsfOn(b, rf)) + 10 * (9 - 0.75 / 12), a.FromAboveProfile.At(25).Dead, Tol);   // the roof 10 ft deep spans S-N: 5 ft on it, 75 plf and the rafters; the wall to the roof deck's underside (HEIGHTS-RULES H1)
             Assert.AreEqual(20, a.FromAboveProfile.Start, Tol);
             Assert.AreEqual(30, a.FromAboveProfile.End, Tol);
             Assert.AreEqual(a.FromAbove.Dead, a.FromAboveProfile.Most().Dead, Tol);

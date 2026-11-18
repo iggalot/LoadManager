@@ -19,9 +19,12 @@ namespace LoadManager.Tests
 
         /// <summary>
         /// The S wall's dead load past its ends (plf): 6 ft of roof at D 15 and the rafters' own weight (owner 2026-11-12: always
-        /// added), and its own 10 psf × 10 ft: 6 × (15 + F) + 100 (190 without the rafters).
+        /// added), and its own 10 psf × 10 ft less the deck: 6 × (15 + F) + <see cref="Own"/>.
         /// </summary>
-        private static double Dm(Building b) => 6 * (15 + FramingWeight.PsfOn(b, b.RoofLevel())) + 100;
+        private static double Dm(Building b) => 6 * (15 + FramingWeight.PsfOn(b, b.RoofLevel())) + Own;
+
+        /// <summary>The wall's own weight (plf): 10 psf to the roof deck's underside, 10 ft less 3/4" (BuildingModel docs/HEIGHTS-RULES.md H1, 2026-11-17).</summary>
+        private const double Own = 10 * (10 - 0.75 / 12);
 
         /// <summary>The S wall's stretch past the end walls' edge rafters (its first and last foot carry only itself).</summary>
         private static FoundationSegment Mid(System.Collections.Generic.IEnumerable<FoundationSegment> s) => s.Single(g => g.A < 15 && 15 < g.B);
@@ -55,21 +58,21 @@ namespace LoadManager.Tests
             var asd = FoundationAnalysis.Run(b, LoadSection.Read(b), null, null, DesignMethod.Asd);
             var w = asd.Walls.Single(x => x.Id == s.Id);
             Assert.AreEqual(3, w.Segments.Count, "the end walls take their edge rafters: the S wall's first and last foot carry only itself");
-            Assert.AreEqual(100, w.Segments[0].Load.Dead, Tol);
+            Assert.AreEqual(Own, w.Segments[0].Load.Dead, Tol);
             Assert.AreEqual(0, w.Segments[0].Load.RoofLive, Tol);
             double dm = Dm(b);                                        // 190 and the rafters' own weight
             Assert.AreEqual(dm, Mid(w.Segments).Load.Dead, Tol);
             Assert.AreEqual(120, Mid(w.Segments).Load.RoofLive, Tol);
             Assert.AreEqual(dm + 120, w.Line.Max, Tol);
             Assert.AreEqual("D + Lr", w.Line.MaxBy.Name);
-            Assert.AreEqual(60, w.Line.Min, Tol);                     // 0.6 × 100 at the ends
+            Assert.AreEqual(0.6 * Own, w.Line.Min, Tol);              // 0.6 × its own at the ends
             Assert.IsFalse(asd.Combinations.Any(c => c.Has(LoadType.Wind) || c.Has(LoadType.Live)));
-            Assert.AreEqual(28 * dm + 2 * 100, w.Total().Dead, Tol);
+            Assert.AreEqual(28 * dm + 2 * Own, w.Total().Dead, Tol);
 
             var lrfd = FoundationAnalysis.Run(b, LoadSection.Read(b), null, null, DesignMethod.Strength);
             var u = lrfd.Walls.Single(x => x.Id == s.Id);
             Assert.AreEqual(1.2 * dm + 192, u.Line.Max, Tol);
-            Assert.AreEqual(90, u.Line.Min, Tol);                     // 0.9 × 100 at the ends
+            Assert.AreEqual(0.9 * Own, u.Line.Min, Tol);              // 0.9 × its own at the ends
         }
 
         /// <summary>

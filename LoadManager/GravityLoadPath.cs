@@ -631,8 +631,11 @@ namespace LoadManager
                     {
                         if (result.TryGetValue(Key(w.Id, up.Id), out var cont))
                         {
-                            r.FromAbove = cont.Load + new LineLoad { Dead = s.WallDead * (b.WallTopAt(w, up) - b.WallBaseAt(w, lv)) };
-                            aboveProfile = cont.Profile.Plus(LoadProfile.Uniform(0, len, new LineLoad { Dead = s.WallDead * (b.WallTopAt(w, up) - b.WallBaseAt(w, lv)) }));
+                            // its studs run on through this floor: the story above from where this one stops (the deck's
+                            // underside, BuildingModel docs/HEIGHTS-RULES.md H1), not from the deck's top
+                            double through = b.WallTopAt(w, up) - b.WallTopAt(w, lv);
+                            r.FromAbove = cont.Load + new LineLoad { Dead = s.WallDead * through };
+                            aboveProfile = cont.Profile.Plus(LoadProfile.Uniform(0, len, new LineLoad { Dead = s.WallDead * through }));
                             r.Points.AddRange(cont.Points.Select(p => new ConcentratedLoad { Where = p.Where, Load = p.Load, From = p.From }));
                         }
                         r.Above.Add(w.Id + " (its story above)");
@@ -696,12 +699,13 @@ namespace LoadManager
                 var first = b.LevelsAlong(w).FirstOrDefault();
                 if (first == null) continue;
                 result.TryGetValue(Key(w.Id, first.Id), out var top);
+                double own = s.WallDead * (b.WallTopAt(w, first) - b.WallBaseAt(w, b.Level(w.BaseLevelId) ?? b.Ground));   // its bottom story: to the deck's underside (HEIGHTS-RULES H1)
                 result.Foundation.Add(new FoundationLoad
                 {
                     Id = w.Id, IsWall = true, Length = Dist(w.Start, w.End), Where = w.Start,
-                    Line = (top?.Load ?? new LineLoad()) + new LineLoad { Dead = s.WallDead * first.Elevation },
+                    Line = (top?.Load ?? new LineLoad()) + new LineLoad { Dead = own },
                     Points = top?.Points.ToList() ?? new List<ConcentratedLoad>(),
-                    Profile = (top?.Profile ?? new LoadProfile()).Plus(LoadProfile.Uniform(0, Dist(w.Start, w.End), new LineLoad { Dead = s.WallDead * first.Elevation })),
+                    Profile = (top?.Profile ?? new LoadProfile()).Plus(LoadProfile.Uniform(0, Dist(w.Start, w.End), new LineLoad { Dead = own })),
                 });
             }
             foreach (var c in b.Columns.Where(c => Elev(c.BaseLevelId) <= Tol))
