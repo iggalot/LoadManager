@@ -55,6 +55,24 @@ namespace LoadManager.Tests
             Assert.IsTrue(r.Values.All(x => x.Notes.Count == 0));
         }
 
+        /// <summary>
+        /// Trusses by others (BuildingModel HEIGHTS-RULES H7): each bears at its two ends only, so the wall under them at y = 12
+        /// carries none of the plate; the end walls each half the 20 ft span, 10 ft.
+        /// </summary>
+        [TestMethod]
+        public void Trusses_PassOverAnInteriorWall_TheEndsTakeIt()
+        {
+            var b = OneStory(out var l2, out var s, out var i, out var n, out var w);
+            var d = b.Diaphragms.Single(x => x.LevelId == l2.Id);
+            d.System = FloorSystem.Trusses; d.DepthIn = 24;
+            LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15, RoofLive = 20 });
+            var r = GravityLoadPath.Run(b, LoadSection.Read(b));
+            Assert.IsFalse(r.TryGetValue(GravityLoadPath.Key(i.Id, l2.Id), out var ri) && Math.Abs(ri.Load.RoofLive) > Tol, "the interior wall: none");
+            Assert.AreEqual(10, r[GravityLoadPath.Key(s.Id, l2.Id)].TributaryMax, Tol);
+            Assert.AreEqual(200, r[GravityLoadPath.Key(s.Id, l2.Id)].Load.RoofLive, Tol);   // 10 × 20
+            Assert.AreEqual(200, r[GravityLoadPath.Key(n.Id, l2.Id)].Load.RoofLive, Tol);
+        }
+
         [TestMethod]
         public void PartialInteriorWall_TributaryVariesAlongTheWall()
         {

@@ -842,7 +842,8 @@ namespace LoadManager
             if (walls.Count == 0 && pts.Count == 0) return;
 
             var joists = Joists.Of(b, lv);
-            double sp = Joists.SpacingOf(b, lv);
+            // the widest spacing on the level: floor trusses at their own (HEIGHTS-RULES H7)
+            double sp = joists.Any(j => j.Kind == JoistKind.Trusses) ? Math.Max(Joists.SpacingOf(b, lv), Joists.TrussSpacingOf(b)) : Joists.SpacingOf(b, lv);
             var loads = joists.Select(j => new JoistLoad { LevelId = lv.Id, AreaId = j.AreaId, Start = j.Start, End = j.End, Length = j.Length }).ToList();
             // every wall under the floor is a line of its own beside the joists running its way (no joist lies on a wall: owner
             // 2026-11-16): what stands between it and the joist next to it is shared by the lever rule, its share straight onto
@@ -1148,9 +1149,22 @@ namespace LoadManager
             public AreaLoad Own;
             /// <summary>Its name in the accounts (null: "rafters" or "joists" and the way).</summary>
             public string Name;
+            /// <summary>
+            /// Floor trusses (HEIGHTS-RULES H7): the walls and beams its trusses bear on at their ends; a line across it that is
+            /// none of them (a wall a truss passes over) takes none of it. Null: joists, every line under it.
+            /// </summary>
+            public HashSet<string> Bearings;
         }
 
         /// <param name="ceiling">A gable's or hip's ceiling loads (psf on plan, its joists' weight in), when entered: the roof level's diaphragm framing, plates of their own.</param>
+        /// <summary>The walls, beams and columns the trusses of these areas bear on at their ends (<see cref="Joists.EndBearings"/>).</summary>
+        private static HashSet<string> TrussBearings(Building b, Level lv, bool ceiling, IEnumerable<string> areaIds)
+        {
+            var ids = new HashSet<string>(areaIds);
+            var members = ceiling ? Joists.CeilingOf(b, lv) : Joists.Of(b, lv);
+            return new HashSet<string>(members.Where(j => j.Kind == JoistKind.Trusses && ids.Contains(j.AreaId)).SelectMany(j => j.Supports.Select(x => x.On)).Where(x => x != null));
+        }
+
         private static List<Plate> Plates(Building b, Level lv, Level roofLevel, RoofWindCase wind, AreaLoad ceiling = null)
         {
             var list = new List<Plate>();
@@ -1182,7 +1196,7 @@ namespace LoadManager
                 var whole = Region.Of(d.Pieces);
                 bool Out(double x, double y) => !whole.Contains(x, y, 0);
                 // the areas running the same way are one plate: its joists run through from one to the next (owner 2026-11-11)
-                foreach (var run in (d.Framing ?? new List<FramingArea>()).GroupBy(a => a.Span))
+                foreach (var run in (d.Framing ?? new List<FramingArea>()).GroupBy(a => (a.Span, kind: Joists.KindOf(d, a))))
                 {
                     var rects = new List<(FramingArea a, Rect2 r)>();
                     foreach (var a in run)
@@ -1193,9 +1207,10 @@ namespace LoadManager
                                                            Out(r.X1 + e, my) ? r.X1 + o : r.X1, Out(mx, r.Y1 + e) ? r.Y1 + o : r.Y1);
                         rects.Add((a, grown));
                     }
-                    list.Add(new Plate { Region = Region.Of(rects.Select(x => x.r)).Minus(holes), Span = run.Key, Overhang = o, Wind = isRoof && !isCeiling ? wind : null, Areas = rects, Diaphragm = d.Id,
-                                         IsRoof = isRoof && !isCeiling, Spacing = (isRoof ? b.Defaults?.RafterSpacing ?? 0 : b.Defaults?.FloorJoistSpacing ?? 0) / 12,
-                                         Own = isCeiling ? ceiling : null, Name = isCeiling ? "ceiling joists " + (run.Key == SpanDirection.WestEast ? "W-E" : "S-N") : null });
+                    list.Add(new Plate { Region = Region.Of(rects.Select(x => x.r)).Minus(holes), Span = run.Key.Span, Overhang = o, Wind = isRoof && !isCeiling ? wind : null, Areas = rects, Diaphragm = d.Id,
+                                         IsRoof = isRoof && !isCeiling, Spacing = run.Key.kind == JoistKind.Trusses ? Joists.TrussSpacingOf(b) : (isRoof ? b.Defaults?.RafterSpacing ?? 0 : b.Defaults?.FloorJoistSpacing ?? 0) / 12,
+                                         Own = isCeiling ? ceiling : null, Name = run.Key.kind == JoistKind.Trusses ? "trusses " + (run.Key.Span == SpanDirection.WestEast ? "W-E" : "S-N") : isCeiling ? "ceiling joists " + (run.Key.Span == SpanDirection.WestEast ? "W-E" : "S-N") : null,
+                                         Bearings = run.Key.kind == JoistKind.Trusses ? TrussBearings(b, lv, isCeiling, run.Select(a => a.Id)) : null });
                 }
             }
             return list;
@@ -1221,18 +1236,20 @@ namespace LoadManager
             // each framing area of a plate loaded by its use (a part of the span, as a zone is), the rest by the level's
             foreach (var p in plates)
             {
-                var strips = AlongStrips(p, lines);
+                // trusses: only the lines they bear on at their ends (a wall they pass over takes none, HEIGHTS-RULES H7)
+                var mine = p.Bearings == null ? lines : lines.Where(w => !Across(w, p) || p.Bearings.Contains(w.Id)).ToList();
+                var strips = AlongStrips(p, mine);
                 var parts = (p.Areas ?? new List<(FramingArea a, Rect2 r)>()).Select(x => (x.r, q: useOf(x.a))).Where(x => x.q != null).ToList();
                 foreach (var x in strips) { taken[(x.m, p)] = new List<(double, double, double, PointLoad)>(); takenZones[(x.m, p)] = new List<string>(); }
-                foreach (var w in lines.Where(w => Across(w, p)))
+                foreach (var w in mine.Where(w => Across(w, p)))
                 {
-                    var (lo, hi, edge, load, z, span) = Tributary(w, p, lines, strips, carries, taken, takenZones, p.Own ?? area, parts, p.Own != null ? new List<LoadZone>() : zones, pick, out var one, out var wide);
+                    var (lo, hi, edge, load, z, span) = Tributary(w, p, mine, strips, carries, taken, takenZones, p.Own ?? area, parts, p.Own != null ? new List<LoadZone>() : zones, pick, out var one, out var wide);
                     per[w].Add((p, lo, hi, edge, load, z, span, one, wide));
                 }
-                applied[p] = Leftovers(p, lines, strips, taken, takenZones, p.Own ?? area, parts, p.Own != null ? new List<LoadZone>() : zones);
+                applied[p] = Leftovers(p, mine, strips, taken, takenZones, p.Own ?? area, parts, p.Own != null ? new List<LoadZone>() : zones);
             }
             foreach (var p in plates)
-                foreach (var x in AlongStrips(p, lines))
+                foreach (var x in AlongStrips(p, p.Bearings == null ? lines : lines.Where(w => !Across(w, p) || p.Bearings.Contains(w.Id)).ToList()))
                 {
                     var (lo, hi, load) = AlongStrip(x.m, p, x.a, x.b, taken[(x.m, p)], pick, out var one, out var wide);
                     per[x.m].Add((p, lo, hi, 0, load, takenZones[(x.m, p)], 0, one, wide));
