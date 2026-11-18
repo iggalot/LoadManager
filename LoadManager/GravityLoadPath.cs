@@ -412,6 +412,8 @@ namespace LoadManager
             {
                 // the framing's own weight on top of the dead load entered, everywhere on the level (owner 2026-11-12: FramingWeight)
                 double framing = FramingWeight.PsfOn(b, lv);
+                if (wind == null) foreach (var what in FramingWeight.StandIns(b, lv))
+                        result.Notes.Add($"{lv.Name}: the {what}' own weight is not entered (Model defaults, the maker's psf): the sawn joists' ({FramingWeight.SawnPsfOn(b, lv):0.##} psf) stands in.");
                 // a sloped roof's dead load is on its slope: 1 / cos θ of it on plan (owner 2026-11-12); Lr and S are on plan already
                 double slope = FramingWeight.SlopeFactor(b, lv);
                 AreaLoad Framed(AreaLoad q) => q == null || (framing <= 0 && slope == 1) ? q
@@ -793,7 +795,7 @@ namespace LoadManager
             var raw = s.Level(lv.Id) ?? new AreaLoad();
             var zones = s.ZonesOn(lv.Id).Where(z => z.Load != null).ToList();
             // the framing's weight per sq ft of slope (the main pitch's factor out): on each face at its own slope
-            double perSlope = FramingWeight.PsfOn(b, lv) / FramingWeight.SlopeFactor(b, lv);
+            double perSlope = FramingWeight.SawnPsfOn(b, lv) / FramingWeight.SlopeFactor(b, lv);
             winds = winds ?? new RoofWindCase[0];
             return (r, p) =>
             {

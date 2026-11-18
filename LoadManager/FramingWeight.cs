@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using BuildingModel.Model;
 using BuildingModel.Statics;
 using NDS_WoodLibrary.NDS2018;
@@ -44,12 +46,41 @@ namespace LoadManager
             catch (ArgumentException) { return 0; }
         }
 
-        /// <summary>The level's framing over its floor (psf): a joist's weight over the spacing.</summary>
+        /// <summary>
+        /// The level's framing over its floor (psf), by each framed diaphragm's system (HEIGHTS-RULES H7): sawn joists their
+        /// weight over the spacing (on the slope for rafters); trusses and I-joists the maker's weight entered in Model defaults
+        /// (<see cref="ModelDefaults.TrussWeightPsf"/>, <see cref="ModelDefaults.IJoistWeightPsf"/>), the sawn size's standing in
+        /// where none is entered (<see cref="StandIns"/>); a sloped roof's level its rafters. A level framed by more than one: the heaviest, everywhere on it (the
+        /// load path spreads one framing weight over a level; conservative, as the owner's LoadPath rule).
+        /// </summary>
         public static double PsfOn(Building b, Level lv)
+        {
+            double sawn = SawnPsfOn(b, lv);
+            // a sloped roof's level: its rafters (its diaphragm's framing is the ceiling under them, CeilingPsfOn)
+            if (Joists.IsRoof(b, lv) && b.Roof != null && b.Roof.IsSloped) return sawn;
+            var systems = SystemsOn(b, lv);
+            if (systems.Count == 0) return sawn;
+            return systems.Max(s => ByOthersPsf(b, s) is double p && p > 0 ? p : sawn);
+        }
+
+        /// <summary>The sawn joists' or rafters' weight over the floor (psf): a joist's weight over the spacing.</summary>
+        public static double SawnPsfOn(Building b, Level lv)
         {
             double plf = PlfOn(b, lv);
             return plf > 0 ? plf / Joists.SpacingOf(b, lv) * SlopeFactor(b, lv) : 0;
         }
+
+        /// <summary>The systems framing the level's diaphragms (those with framing laid out).</summary>
+        public static List<FloorSystem> SystemsOn(Building b, Level lv) =>
+            b == null || lv == null ? new List<FloorSystem>() :
+            b.Diaphragms.Where(d => d.LevelId == lv.Id && d.Framing != null && d.Framing.Count > 0).Select(d => d.System).Distinct().ToList();
+
+        private static double? ByOthersPsf(Building b, FloorSystem s) =>
+            s == FloorSystem.Trusses ? b?.Defaults?.TrussWeightPsf : s == FloorSystem.IJoists ? b?.Defaults?.IJoistWeightPsf : (double?)null;
+
+        /// <summary>The by-others systems on the level whose weight is not entered (the sawn size's standing in): "trusses", "I-joists".</summary>
+        public static List<string> StandIns(Building b, Level lv) =>
+            Joists.IsRoof(b, lv) && b.Roof != null && b.Roof.IsSloped ? new List<string>() : SystemsOn(b, lv).Where(s => s != FloorSystem.Sawn && !(ByOthersPsf(b, s) > 0)).Select(s => s == FloorSystem.Trusses ? "trusses" : "I-joists").ToList();
 
         /// <summary>
         /// A sloped roof's dead load on plan for each psf on its slope: 1 / cos θ (owner 2026-11-12: the dead load acts on the
