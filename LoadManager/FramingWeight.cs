@@ -60,7 +60,7 @@ namespace LoadManager
             if (Joists.IsRoof(b, lv) && b.Roof != null && b.Roof.IsSloped) return sawn;
             var systems = SystemsOn(b, lv);
             if (systems.Count == 0) return sawn;
-            return systems.Max(s => ByOthersPsf(b, s) is double p && p > 0 ? p : sawn);
+            return systems.Max(s => ByOthersPsf(b, s) is double p && p > 0 ? p : s == FloorSystem.Trusses && TrussEstimatePsf(b) > 0 ? TrussEstimatePsf(b) : sawn);
         }
 
         /// <summary>The sawn joists' or rafters' weight over the floor (psf): a joist's weight over the spacing.</summary>
@@ -78,9 +78,26 @@ namespace LoadManager
         private static double? ByOthersPsf(Building b, FloorSystem s) =>
             s == FloorSystem.Trusses ? b?.Defaults?.TrussWeightPsf : s == FloorSystem.IJoists ? b?.Defaults?.IJoistWeightPsf : (double?)null;
 
+        /// <summary>
+        /// A truss's own weight over the floor until the maker's is entered (psf; BuildingModel HEIGHTS-RULES H7a, owner 2026-11-18):
+        /// two chords and 45° webs (√2 ft of web a foot of span) of <see cref="ModelDefaults.TrussLumberSize"/>, at the framing
+        /// species' weight, over the truss spacing. 0 when the lumber is not a known size.
+        /// </summary>
+        public static double TrussEstimatePsf(Building b)
+        {
+            string size = b?.Defaults?.TrussLumberSize;
+            if (string.IsNullOrEmpty(size)) return 0;
+            try { return (2 + Math.Sqrt(2)) * SpeciesInfo.WeightPlf(SpeciesOf(b), size) / Joists.TrussSpacingOf(b); }
+            catch (ArgumentException) { return 0; }
+        }
+
+        /// <summary>The levels' trusses weighed by their lumber (H7a; no maker's weight entered).</summary>
+        public static bool TrussesEstimated(Building b, Level lv) =>
+            !(Joists.IsRoof(b, lv) && b.Roof != null && b.Roof.IsSloped) && SystemsOn(b, lv).Contains(FloorSystem.Trusses) && !(b?.Defaults?.TrussWeightPsf > 0) && TrussEstimatePsf(b) > 0;
+
         /// <summary>The by-others systems on the level whose weight is not entered (the sawn size's standing in): "trusses", "I-joists".</summary>
         public static List<string> StandIns(Building b, Level lv) =>
-            Joists.IsRoof(b, lv) && b.Roof != null && b.Roof.IsSloped ? new List<string>() : SystemsOn(b, lv).Where(s => s != FloorSystem.Sawn && !(ByOthersPsf(b, s) > 0)).Select(s => s == FloorSystem.Trusses ? "trusses" : "I-joists").ToList();
+            Joists.IsRoof(b, lv) && b.Roof != null && b.Roof.IsSloped ? new List<string>() : SystemsOn(b, lv).Where(s => s != FloorSystem.Sawn && !(ByOthersPsf(b, s) > 0) && !(s == FloorSystem.Trusses && TrussEstimatePsf(b) > 0)).Select(s => s == FloorSystem.Trusses ? "trusses" : "I-joists").ToList();
 
         /// <summary>
         /// A sloped roof's dead load on plan for each psf on its slope: 1 / cos θ (owner 2026-11-12: the dead load acts on the

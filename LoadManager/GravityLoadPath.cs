@@ -414,6 +414,8 @@ namespace LoadManager
                 double framing = FramingWeight.PsfOn(b, lv);
                 if (wind == null) foreach (var what in FramingWeight.StandIns(b, lv))
                         result.Notes.Add($"{lv.Name}: the {what}' own weight is not entered (Model defaults, the maker's psf): the sawn joists' ({FramingWeight.SawnPsfOn(b, lv):0.##} psf) stands in.");
+                if (wind == null && FramingWeight.TrussesEstimated(b, lv))
+                    result.Notes.Add($"{lv.Name}: the trusses' own weight is not entered (Model defaults, the maker's psf): weighed by their lumber, two {b.Defaults.TrussLumberSize} chords and 45° webs, {FramingWeight.TrussEstimatePsf(b):0.##} psf (H7a).");
                 // a sloped roof's dead load is on its slope: 1 / cos θ of it on plan (owner 2026-11-12); Lr and S are on plan already
                 double slope = FramingWeight.SlopeFactor(b, lv);
                 AreaLoad Framed(AreaLoad q) => q == null || (framing <= 0 && slope == 1) ? q
