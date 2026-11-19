@@ -26,6 +26,7 @@ namespace LoadManager.App
             viewBar.Layers.Add(new ViewLayer("grid", "Grid", () => sketch.ShowGrid, v => { sketch.ShowGrid = v; Sync(gridToggle, v); }));
             viewBar.Layers.Add(new ViewLayer("issues", "Issues", () => sketch.ShowIssues, v => { sketch.ShowIssues = v; Sync(issuesToggle, v); }, "The building model's issues on the plan"));
             viewBar.Layers.Add(new ViewLayer("toploads", "Top loads", () => showWallLoads, v => { showWallLoads = v; Sync(wallLoadsToggle, v); }, "Each wall's top load along it (D, L, Lr, S plf)"));
+            viewBar.Layers.Add(new ViewLayer("ceilings", "Ceilings", () => sketch.ShowCeilings, v => sketch.ShowCeilings = v, "Each room's ceiling by kind: on the framing over it, dropped on its own joists, storage, vaulted, open to above (a legend)"));
             viewBar.Layers.Add(new ViewLayer("internal", "Internal forces", () => sketch.ShowInternalForces, v => sketch.SetInternalForces(v), "Both halves of each connection"));
 
             viewBar.Modes.Add(new ViewMode("Loads", "The loads on the plan: each wall's top load, the issues, each beam in its state", "issues", "toploads")
