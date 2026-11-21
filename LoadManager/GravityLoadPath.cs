@@ -762,6 +762,7 @@ namespace LoadManager
                     result.RoofPoints.Add(new ConcentratedLoad { Where = g.Where, Load = load, From = NameOf(g.From), Source = g.On });
                 }
             }
+            GableWeights(b, s, lv, lines, profiles, result);
             // each face's loads as applied, where they act (the roof's free body), and the roof's account
             var applied = new PointLoad();
             foreach (var f in st.Applied().GroupBy(x => x.face))
@@ -784,6 +785,45 @@ namespace LoadManager
             var ac = new AreaCheck { LevelId = lv.Id, Framing = "rafters, hips and valleys", Area = frame.Faces.Sum(x => x.Area), Applied = applied, Carried = carried, Off = off };
             if (!ac.Ok) result.Notes.Add($"{lv.Name}: {ac}. Draw the wall or beam that carries it.");
             result.AreaChecks.Add(ac);
+        }
+
+        /// <summary>
+        /// Every gable end's own weight (owner 2026-11-21: a gable on a beam is the beam's load, sized with it): the wall's dead
+        /// load (psf) over the gable's area, from its plate up to the roof (the wall as built, its <c>Gable</c>), on the wall or
+        /// beam it stands on, stud bay by stud bay (each stud's share at its bay's mean height).
+        /// </summary>
+        private static void GableWeights(Building b, LoadSection s, Level lv, List<Line> lines, Dictionary<string, LoadProfile> profiles, Result result)
+        {
+            if (!(s?.WallDead > 0)) return;
+            double bay = (b.Defaults?.StudSpacing > 0 ? b.Defaults.StudSpacing : 16) / 12;
+            double lost = 0;
+            foreach (var wb in Framed.Of(b).Built?.Walls ?? new List<BuildingModel.Framing.WallBuild>())
+            {
+                var g = wb.Gable;
+                if (g == null || g.Count < 2) continue;
+                var line = lines.FirstOrDefault(l => l.Id == wb.Id);
+                double weight = 0;
+                LoadProfile prof = null;
+                for (int k = 1; k < g.Count; k++)
+                {
+                    double a0 = line == null ? 0 : Along(line, g[k - 1].P), a1 = line == null ? Math.Sqrt(Math.Pow(g[k].P.X - g[k - 1].P.X, 2) + Math.Pow(g[k].P.Y - g[k - 1].P.Y, 2)) : Along(line, g[k].P);
+                    double h0 = Math.Max(0, g[k - 1].Z - g[k - 1].Lo), h1 = Math.Max(0, g[k].Z - g[k].Lo), run = Math.Abs(a1 - a0);
+                    if (run < 1e-9 || h0 + h1 <= 1e-9) continue;
+                    int n = Math.Max(1, (int)Math.Ceiling(run / bay - 1e-9));
+                    for (int i = 0; i < n; i++)
+                    {
+                        double t0 = (double)i / n, t1 = (double)(i + 1) / n, h = h0 + (h1 - h0) * (t0 + t1) / 2;
+                        double u0 = a0 + (a1 - a0) * t0, u1 = a0 + (a1 - a0) * t1;
+                        weight += s.WallDead * h * Math.Abs(u1 - u0);
+                        var step = LoadProfile.Uniform(Math.Min(u0, u1), Math.Max(u0, u1), new LineLoad { Dead = s.WallDead * h });
+                        prof = prof == null ? step : prof.Plus(step);
+                    }
+                }
+                if (prof == null) continue;
+                if (line == null) { lost += weight; continue; }
+                profiles[wb.Id] = profiles.TryGetValue(wb.Id, out var had) ? had.Plus(prof) : prof;
+            }
+            if (lost > 0.5) result.Notes.Add($"{lv.Name}: the gable ends: {lost:N0} lb of their weight stands on no wall or beam of the load path: not traced down.");
         }
 
         /// <summary>

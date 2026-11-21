@@ -190,6 +190,29 @@ namespace LoadManager.Tests
         }
 
         /// <summary>
+        /// A gable end's own weight (owner 2026-11-21): the walls' dead load (10 psf) over the gable's area as built, from the W
+        /// wall's plate up to the roof, on the W wall; none of it with no wall weight entered.
+        /// </summary>
+        [TestMethod]
+        public void GableEnd_ItsOwnWeight_OnTheWallUnderIt()
+        {
+            var b = OneStory(out var l2, out var s, out var i, out _, out var w);
+            b.Walls.Remove(i);
+            b.Roof = new Roof { Shape = RoofShape.Gable, Ridge = RidgeAxis.WestEast, Pitch = 20, Overhang = 2 };
+            LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15 });
+            var bare = GravityLoadPath.Run(b, LoadSection.Read(b))[GravityLoadPath.Key(w.Id, l2.Id)].FromLevelProfile.Total().Dead;
+            var g = BuildingModel.Statics.Framed.Of(b).Built.Walls.Single(x => x.Id == w.Id).Gable;
+            double area = 0;
+            for (int k = 1; k < g.Count; k++)
+                area += Math.Abs(g[k].P.Y - g[k - 1].P.Y) * ((g[k].Z - g[k].Lo) + (g[k - 1].Z - g[k - 1].Lo)) / 2;
+            Assert.IsTrue(area > 20, $"a gable over the W wall: {area} sq ft");
+            var ls = LoadSection.Read(b);
+            ls.WallDead = 10;
+            var r = GravityLoadPath.Run(b, ls);
+            Assert.AreEqual(bare + 10 * area, r[GravityLoadPath.Key(w.Id, l2.Id)].FromLevelProfile.Total().Dead, 1e-6);
+        }
+
+        /// <summary>
         /// The ceiling under a gable (owner 2026-11-12): the roof level's diaphragm at the wall tops, its framing areas the ceiling
         /// joists, separate from the roof above, loaded by the Load Manager's ceiling entry (D 8, attic L 10 psf) and their own
         /// weight (2x6 at the rafters' 24"). Framed S-N: the south wall takes half of 20 ft, 10 ft of it, on top of the roof's
