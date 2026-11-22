@@ -610,6 +610,7 @@ namespace LoadManager.App
                     if (r.BeamId == null) continue;
                     var h = r.NotDesigned || r.TiesNotDesigned ? MemberHealth.NotDesigned(r.Kind)
                           : r.Fails != null || r.Design == null ? MemberHealth.Failing(r.Kind)
+                          : r.Trial != null ? MemberHealth.Trial(r.Design.Ratio, r.Kind)   // loads not complete: a pass is a guess (owner 2026-11-21)
                           : MemberHealth.Of(r.Design.Ratio, r.Kind);
                     if (!map.TryGetValue(r.BeamId, out var had) || Worse(h, had)) map[r.BeamId] = h; // a beam on two levels: its worst
                 }
@@ -621,7 +622,7 @@ namespace LoadManager.App
         private static bool Worse(MemberHealth a, MemberHealth b) =>
             Rank(a.State) != Rank(b.State) ? Rank(a.State) > Rank(b.State) : (double.IsNaN(a.Ratio) ? 0 : a.Ratio) > (double.IsNaN(b.Ratio) ? 0 : b.Ratio);
 
-        private static int Rank(Health h) => h == Health.NotDesigned ? 4 : h == Health.Fails ? 3 : h == Health.Close ? 2 : h == Health.Passes ? 1 : 0;
+        private static int Rank(Health h) => h == Health.NotDesigned ? 4 : h == Health.Fails ? 3 : h == Health.Trial ? 2 : h == Health.Close ? 2 : h == Health.Passes ? 1 : 0;
 
         // ------------------------------------------------------------------ modes and levels
 

@@ -207,6 +207,40 @@ namespace LoadManager
         /// <summary>The area loads on a level, or null (none entered).</summary>
         public AreaLoad Level(string levelId) => levelId != null && Levels != null && Levels.TryGetValue(levelId, out var a) ? a : null;
 
+        /// <summary>
+        /// What the loads still lack (empty: complete). Owner 2026-11-21: "if the user hasn't completed the LoadManager, then the
+        /// numbers being presented for beam sizes are only blind guesses"; complete is found, not ticked: the walls' own weight;
+        /// every floor's framing areas their dead and live loads (their use's, else the level's); the roof's dead load and its roof
+        /// live load or snow; the ceiling under a sloped roof with ceiling joists. Until then every size and ratio is a TRIAL.
+        /// </summary>
+        public List<string> Missing(Building b)
+        {
+            var list = new List<string>();
+            if (b == null) return list;
+            if (IsEmpty) { list.Add("no loads are entered (Loads > Edit loads)"); return list; }
+            if (!(WallDead > 0)) list.Add("the walls' own weight");
+            var roof = b.RoofLevel();
+            foreach (var lv in b.LevelsBottomUp.Where(l => l.Elevation > 1e-6 && b.Diaphragms.Any(d => d.LevelId == l.Id)))
+            {
+                if (roof != null && lv.Id == roof.Id)   // a roof, flat or sloped: its dead load and its Lr or S
+                {
+                    var r = Level(lv.Id);
+                    if (r == null || !(r.Dead > 0) || !(r.RoofLive > 0 || r.Snow > 0)) list.Add($"{lv.Name}: the roof's dead load and its roof live load or snow");
+                    bool framed = b.Diaphragms.Any(d => d.LevelId == lv.Id && d.Framing != null && d.Framing.Count > 0);
+                    if (b.Roof != null && b.Roof.IsSloped && b.Roof.HasCeilingJoists && framed && Ceiling(lv.Id) == null) list.Add($"{lv.Name}: the ceiling under the roof");
+                    continue;
+                }
+                var areas = b.Diaphragms.Where(d => d.LevelId == lv.Id).SelectMany(d => d.Framing ?? new List<FramingArea>()).ToList();
+                bool Ok(AreaLoad a) => a != null && a.Dead > 0 && a.Live > 0;
+                if (areas.Count == 0 ? !Ok(Level(lv.Id)) : areas.Any(a => !Ok(LoadOn(a, lv.Id))))
+                {
+                    var lacking = areas.Where(a => !Ok(LoadOn(a, lv.Id))).Select(a => a.Id).ToList();
+                    list.Add($"{lv.Name}: dead and live loads" + (lacking.Count > 0 && lacking.Count < areas.Count ? " on " + string.Join(", ", lacking.Take(6)) + (lacking.Count > 6 ? $" and {lacking.Count - 6} more" : "") : ""));
+                }
+            }
+            return list;
+        }
+
         // ------------------------------------------------------------------ in the project file
 
         private static DataContractJsonSerializer Serializer() =>

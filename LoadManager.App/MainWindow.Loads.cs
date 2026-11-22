@@ -309,6 +309,15 @@ namespace LoadManager.App
             var lv = sketch.ActiveLevel;
             var s = LoadSection.Read(B);
             if (lv == null || lv.Elevation <= 0) { side.Children.Add(Para("Pick a level above the ground.", true)); return; }
+            // the loads not complete (owner 2026-11-21): every size and ratio a TRIAL until they are; what is missing, said first
+            var missing = s.Missing(B);
+            if (missing.Count > 0)
+            {
+                var t = Para("~ TRIAL: loads not complete. Every size and ratio is a guess, not a design, until these are entered:", bold: true);
+                t.Foreground = BuildingModel.Sketch.PlanStatus.BrushOf(BuildingModel.Sketch.Health.Trial);
+                side.Children.Add(t);
+                foreach (var m in missing) side.Children.Add(Para("• " + m, true));
+            }
             bool isRoof = B.RoofLevel()?.Id == lv.Id;
             // three compact rows, each with its edit button; the explanations behind ⓘ (UI audit D2)
             var a = s.Level(lv.Id);

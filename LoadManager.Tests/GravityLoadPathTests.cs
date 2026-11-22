@@ -190,6 +190,28 @@ namespace LoadManager.Tests
         }
 
         /// <summary>
+        /// The loads complete, found not ticked (owner 2026-11-21: sizes on loads not complete are blind guesses): none entered;
+        /// then each missing piece named (the walls' weight, the roof's dead load and roof live or snow, the ceiling) until all are in.
+        /// </summary>
+        [TestMethod]
+        public void LoadsComplete_FoundNotTicked_EachMissingPieceNamed()
+        {
+            var b = OneStory(out var l2, out _, out _, out _, out _);
+            b.Roof = new Roof { Shape = RoofShape.Gable, Ridge = RidgeAxis.WestEast, Pitch = 20, Overhang = 2 };
+            var m = LoadSection.Read(b).Missing(b);
+            Assert.AreEqual(1, m.Count); StringAssert.Contains(m[0], "no loads are entered");
+            LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15 });
+            m = LoadSection.Read(b).Missing(b);
+            Assert.IsTrue(m.Any(x => x.Contains("walls' own weight")), string.Join("; ", m));
+            Assert.IsTrue(m.Any(x => x.Contains("roof live load or snow")), string.Join("; ", m));
+            LoadSection.SetWallDead(b, 10);
+            LoadSection.SetLevel(b, l2.Id, new AreaLoad { Dead = 15, RoofLive = 20 });
+            LoadSection.SetCeiling(b, l2.Id, new AreaLoad { Dead = 8, Live = 10 });
+            m = LoadSection.Read(b).Missing(b);
+            Assert.AreEqual(0, m.Count, string.Join("; ", m));
+        }
+
+        /// <summary>
         /// A gable end's own weight (owner 2026-11-21): the walls' dead load (10 psf) over the gable's area as built, from the W
         /// wall's plate up to the roof, on the W wall; none of it with no wall weight entered.
         /// </summary>
