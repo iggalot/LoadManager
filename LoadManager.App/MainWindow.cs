@@ -384,6 +384,9 @@ namespace LoadManager.App
                 var fresh = ModelFile.Load(path);
                 fresh.Building.SetData(LoadSection.Key, LoadsJson());
                 fresh.Building.SetData(ViewsKey, B.GetData(ViewsKey)); // this app's saved views (its own data too)
+                // its design for the Building Model to read and accept (owner 2026-11-21), stamped with this building and these loads:
+                // a building changed on disk since reads it out of date; none on a model that cannot be calculated
+                DesignSection.Write(fresh.Building, DesignNow());
                 ModelFile.Save(path, fresh);
                 watcher?.SavedByMe();
                 bool geometryChanged = ModelFile.BuildingToJson(WithoutLoads(fresh.Building)) != ModelFile.BuildingToJson(WithoutLoads(B));
@@ -405,10 +408,23 @@ namespace LoadManager.App
             }
         }
 
+        /// <summary>The beams' and framing areas' design as it stands (<see cref="WoodFraming.DesignResults"/>), or null (not calculated).</summary>
+        private DesignSection DesignNow()
+        {
+            if (loadPath == null || !loadPath.Calculated) return null;
+            try
+            {
+                var s = LoadSection.Read(B);
+                return WoodFraming.DesignResults.Of(B, WoodFraming.BeamCheck.Run(B, s, loadPath, uplift, lateral), WoodFraming.JoistCheck.Run(B, s, loadPath, windCases, cladding));
+            }
+            catch (Exception ex) { Log.Warning("Design", "The design could not be put together for the save.", ex); return null; }
+        }
+
         private static Building WithoutLoads(Building b)
         {
             var c = ModelFile.Clone(b);
             c.SetData(LoadSection.Key, null);
+            c.SetData(DesignSection.Key, null);
             c.SetData(LateralSection.Key, null);
             c.SetData(WoodFraming.Connections.ConnectionsSection.Key, null);
             return c;
