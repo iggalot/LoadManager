@@ -92,6 +92,8 @@ namespace LoadManager
         public double Span { get; set; }
         /// <summary>Its own weight (plf, dead, over its length: owner 2026-11-12, the framing's weight always); 0 when it is not sized.</summary>
         public double OwnPlf { get; set; }
+        /// <summary>Why it is steel (<see cref="SteelBeams.Why"/>, owner 2026-11-23); null when wood. Its <see cref="OwnPlf"/> is then the steel starter weight.</summary>
+        public string Steel { get; set; }
         /// <summary>Its share of the level's floor or roof (plf, the most along it: for the tables).</summary>
         public LineLoad FromLevel { get; set; } = new LineLoad();
         /// <summary>
@@ -546,7 +548,11 @@ namespace LoadManager
                 foreach (var m in order)
                 {
                     var me = lines.First(l => l.IsBeam && l.Id == m.Id);
-                    var r = new BeamLoad { BeamId = m.Id, LevelId = lv.Id, Span = me.Length, OwnPlf = FramingWeight.BeamPlf(b, m) };
+                    // a steel beam (owner 2026-11-23: past the longest span, or the engineer's; SteelBeams): its statics solved as any beam's,
+                    // its own weight the starter ModelDefaults.SteelBeamPlf (30 plf) until a steel design module sizes it (TODO, ROADMAP)
+                    string steel = SteelBeams.Why(b, m, supports[m.Id].Select(x => x.At));
+                    var r = new BeamLoad { BeamId = m.Id, LevelId = lv.Id, Span = me.Length, OwnPlf = steel != null ? SteelBeams.WeightPlf(b) : FramingWeight.BeamPlf(b, m), Steel = steel };
+                    if (steel != null) r.Notes.Add($"Steel, the engineer's design ({steel}): NOT DESIGNED here; its own weight the {SteelBeams.WeightPlf(b):0.#} plf starter (Model defaults).");
                     result.Beams[m.Id] = r;
                     if (me.Dir == WallDirection.NotOrthogonal) r.Notes.Add("Not square to the plan: the floor or roof on it is not found (only what stands or lands on it).");
                     else
