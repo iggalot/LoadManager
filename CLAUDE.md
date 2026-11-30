@@ -60,6 +60,14 @@
   either side; each joist by `BeamStatics` (continuous, EI constant), its reactions landing as from the level (`Source` the
   level ID). A bearing wall along them is the model's `WallNeedsBeam` error. A level's joists are one member, the level's
   ID (`FreeBody.OfJoists`; `Result.Joists`, `OnJoists`), checked by `GravityBalance`, opened from the side panel.
+  **A floor system by others gets its loads allocated** (owner 2026-11-30: "allocate the loads ... trace the values all the
+  way down"): everything landing on floor trusses or I-joists (`JoistLoad.ByOthers`) is listed in `Result.Allocated`
+  (`AllocatedLoad`: a point, or a line with its profile, where it lands, from what) for their maker, and still goes down by
+  the trusses' statics. A wall along such trusses is a line load on the truss under it, or shared by the two either side
+  (`JoistLoad.Lines`; no `WallNeedsBeam` there). A roof brace landing on an attic's floor (`RoofTargetKind.Floor`, the
+  model's rule U2a) is a point on that floor's joist or truss at its level's turn (`ontoFloors`); an attic floor at a sloped
+  roof's own level is its own member, `GravityLoadPath.AtticOf(levelId)` (the level's ID there is the roof). A drawing of
+  the allocated lines and points is still to make (ROADMAP).
   **The framing's own weight is always added** (owner 2026-11-12, no switch): `FramingWeight.PsfOn` (a joist's or flat-roof
   rafter's weight over the spacing, from the model's size and the framing's species: `NDS_WoodLibrary`'s
   `SpeciesInfo.WeightPlf`, G at 19 %) on every dead psf of a framed level (the level's, the zones', the uses'), in the
