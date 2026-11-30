@@ -232,16 +232,62 @@ namespace LoadManager
     /// </summary>
     public sealed class JoistLoad
     {
+        /// <summary>
+        /// The member its level's joists are in the free bodies: the level's ID, or for an attic's floor at a sloped roof's own
+        /// level <see cref="GravityLoadPath.AtticOf"/> (the level's ID there is the roof).
+        /// </summary>
+        public string Member { get; set; }
         public string LevelId { get; set; }
         public string AreaId { get; set; }
         public Point2 Start { get; set; }
         public Point2 End { get; set; }
         public double Length { get; set; }
         public List<JoistPoint> Points { get; } = new List<JoistPoint>();
+        /// <summary>A wall running along it (a floor system by others: owner 2026-11-30), a line load on it.</summary>
+        public List<JoistLine> Lines { get; } = new List<JoistLine>();
+        /// <summary>By others (floor trusses, I-joists): what is on it is allocated to its maker (<see cref="AllocatedLoad"/>).</summary>
+        public bool ByOthers { get; set; }
         /// <summary>Its supports, in order along it, each with its reaction (+ up, holding the joist).</summary>
         public List<BeamSupport> Supports { get; } = new List<BeamSupport>();
         public bool Stands { get; set; }
         public override string ToString() => $"joist {AreaId} ({Start.X:0.##}, {Start.Y:0.##}) to ({End.X:0.##}, {End.Y:0.##}): {Points.Count} load(s)";
+    }
+
+    /// <summary>A line load on a joist or truss: a wall along it, from <see cref="A"/> to <see cref="B"/> (ft along it), plf.</summary>
+    public sealed class JoistLine
+    {
+        public Point2 Start { get; set; }
+        public Point2 End { get; set; }
+        public double A { get; set; }
+        public double B { get; set; }
+        public LineLoad Load { get; set; } = new LineLoad();
+        public string From { get; set; }
+    }
+
+    /// <summary>
+    /// A load handed to a floor system by others (floor trusses, I-joists; owner 2026-11-30: "we should allocate the loads ...
+    /// trace the values all the way down"): a point (a brace's foot in an attic, a column, a wall's post) or a line (a wall on
+    /// it: across the trusses, or along them, "a line load for trusses to consider"), where it lands on plan and how much. For
+    /// the truss maker, and for the drawing of them. The trusses' reactions still go on down by statics.
+    /// </summary>
+    public sealed class AllocatedLoad
+    {
+        public string LevelId { get; set; }
+        public string AreaId { get; set; }
+        /// <summary>The member it comes from (a brace's roof member, a wall, a column).</summary>
+        public string From { get; set; }
+        public Point2 Start { get; set; }
+        public Point2 End { get; set; }
+        public bool IsLine { get; set; }
+        /// <summary>A point's load (lb), or a line's total.</summary>
+        public PointLoad Total { get; set; } = new PointLoad();
+        /// <summary>A line's load along it from <see cref="Start"/> (ft, plf); null for a point.</summary>
+        public LoadProfile Line { get; set; }
+        /// <summary>Along the trusses (a line on the truss under it, or shared by the two either side) or across them.</summary>
+        public bool Along { get; set; }
+        public override string ToString() => IsLine
+            ? $"{From}: a line ({Start.X:0.##}, {Start.Y:0.##}) to ({End.X:0.##}, {End.Y:0.##}), {(Along ? "along" : "across")} the trusses, {Total.Dead:#,0} lb D in all"
+            : $"{From}: a point at ({Start.X:0.##}, {Start.Y:0.##}), {Total.Dead:#,0} lb D";
     }
 
     /// <summary>A beam end or a column landing on a column at a level.</summary>
@@ -315,6 +361,8 @@ namespace LoadManager
             /// body: what is on it and its reactions. A level's joists are one member, the level's ID.
             /// </summary>
             public List<JoistLoad> Joists { get; } = new List<JoistLoad>();
+            /// <summary>Every load handed to a floor system by others (owner 2026-11-30), level by level: the truss maker's list.</summary>
+            public List<AllocatedLoad> Allocated { get; } = new List<AllocatedLoad>();
             /// <summary>
             /// Each wall standing on bare joists: what of its base the joists carry, along it from its start, and what they do not
             /// (past the last joist it crosses: not traced down).
@@ -409,6 +457,8 @@ namespace LoadManager
             ColumnLoad Col(string id) => result.Columns.TryGetValue(id, out var c) ? c : result.Columns[id] = new ColumnLoad { ColumnId = id };
             double Elev(string levelId) => b.Level(levelId)?.Elevation ?? 0;
             foreach (var c in b.Columns) Col(c.Id);
+            // what lands on a floor's framing from above it (a roof brace in an attic, owner 2026-11-30), by the floor's level
+            var ontoFloors = new Dictionary<string, List<(Point2 where, PointLoad load, string from)>>();
 
             foreach (var lv in levels)
             {
@@ -494,13 +544,28 @@ namespace LoadManager
                     }
                 }
 
+                if (ontoFloors.TryGetValue(lv.Id, out var fromAbove))
+                {
+                    foreach (var (where, load, from) in fromAbove)
+                        onFraming.Add((where, load, from, () => { }, $"{from} lands on the {lv.Name} framing at ({where.X:0.##}, {where.Y:0.##}) with no joist or truss under it: not traced down."));
+                    ontoFloors.Remove(lv.Id);
+                }
                 // (a3) what stands on the floor's framing with no wall or beam under it (owner 2026-11-12)
                 Joisted(b, s, lv, result, landings, onFraming);
 
                 // (a4) a sectioned roof (hips, valleys, wings, dormers; owner 2026-11-12): its own statics, rafter by rafter
                 var roofProfiles = new Dictionary<string, LoadProfile>();
                 if (roof != null && lv.Id == roof.Id && RoofFrame.IsSectioned(b))
-                    SectionedRoof(b, s, lv, wind, lines, landings, roofProfiles, result);
+                {
+                    SectionedRoof(b, s, lv, wind, lines, landings, roofProfiles, result, ontoFloors);
+                    // the braces landing on this level's own attic floor (its ceiling joists or trusses at the plates)
+                    if (ontoFloors.TryGetValue(lv.Id, out var onAttic))
+                    {
+                        ontoFloors.Remove(lv.Id);
+                        Joisted(b, s, lv, result, landings, onAttic.Select(x => (x.where, x.load, x.from, (Action)(() => { }), $"{x.from} lands on the {lv.Name} attic floor at ({x.where.X:0.##}, {x.where.Y:0.##}) with no joist or truss under it: not traced down.")).ToList(),
+                                Joists.CeilingOf(b, lv));
+                    }
+                }
 
                 // (b) the beams. What holds each up (SupportsOf: walls and columns anywhere along it, a beam at an end) decides
                 // the order: a beam framing into a girder is solved before the girder, and its reaction is a point load on it.
@@ -700,6 +765,9 @@ namespace LoadManager
                         !lines.Any(l => l.IsBeam && OverlapAlong(l, a.Start, a.End, a.Direction).b - OverlapAlong(l, a.Start, a.End, a.Direction).a > Tol))
                         result.Notes.Add($"{a.Id} stands on the {lv.Name} framing, not on a wall or beam: its load is not traced down (the floor carries it).");
             }
+            foreach (var kv in ontoFloors)
+                foreach (var (where, load, from) in kv.Value)
+                    result.Notes.Add($"{from} lands on the {b.Level(kv.Key)?.Name} framing at ({where.X:0.##}, {where.Y:0.##}): that level is not framed here, not traced down.");
             foreach (var c in b.Columns.Where(c => Elev(c.BaseLevelId) <= Tol)) Col(c.Id).BaseOn = "the foundation";
 
             // what reaches the foundation: each wall standing on the ground (its top load and its bottom story's weight, and
@@ -733,7 +801,8 @@ namespace LoadManager
         /// face a plate load (its resultant for the roof's free body), and one account of the roof: applied against carried.
         /// </summary>
         private static void SectionedRoof(Building b, LoadSection s, Level lv, RoofWindCase wind, List<Line> lines,
-                                          List<Landing> landings, Dictionary<string, LoadProfile> profiles, Result result)
+                                          List<Landing> landings, Dictionary<string, LoadProfile> profiles, Result result,
+                                          Dictionary<string, List<(Point2 where, PointLoad load, string from)>> ontoFloors)
         {
             var frame = RoofFrame.Of(b);
             if (frame.NotLaidOut != null) { result.Notes.Add($"{lv.Name}: the roof's framing is not laid out ({frame.NotLaidOut}): its loads are not traced down."); return; }
@@ -750,6 +819,16 @@ namespace LoadManager
             {
                 var load = Of(g.P);
                 carried = carried + load;
+                if (g.Kind == RoofTargetKind.Floor)
+                {
+                    // a brace's foot on an attic's floor (owner 2026-11-30): a point on that floor's joist or truss, at its level's turn
+                    string floorLevel = b.Diaphragms.FirstOrDefault(x => x.Id == g.On)?.LevelId;
+                    if (floorLevel == null) { result.Notes.Add($"{NameOf(g.From)}: its brace lands on the floor {g.On}, which the load path does not frame: not traced down."); continue; }
+                    if (!ontoFloors.TryGetValue(floorLevel, out var list)) ontoFloors[floorLevel] = list = new List<(Point2, PointLoad, string)>();
+                    list.Add((g.Where, load, NameOf(g.From)));
+                    result.RoofPoints.Add(new ConcentratedLoad { Where = g.Where, Load = load, From = NameOf(g.From), Source = floorLevel == lv.Id ? AtticOf(lv.Id) : floorLevel });
+                    continue;
+                }
                 var line = g.Kind == RoofTargetKind.Column ? null : lines.FirstOrDefault(l => l.Id == g.On);
                 if (line != null && g.Width > Tol && line.Length > Tol)
                 {
@@ -866,12 +945,16 @@ namespace LoadManager
         /// supports or more (<see cref="BeamStatics"/>, as the beams), and its reactions land on its walls, beams and columns
         /// (<paramref name="landings"/>, from the level's joists: the level's ID).
         /// </summary>
+        /// <summary>The free bodies' name for the attic floor's joists or trusses at a sloped roof's own level (the level's ID is the roof's).</summary>
+        public static string AtticOf(string levelId) => levelId + " attic";
+
         private static void Joisted(Building b, LoadSection s, Level lv, Result result, List<Landing> landings,
-                                    List<(Point2 where, PointLoad load, string from, Action carried, string lost)> points)
+                                    List<(Point2 where, PointLoad load, string from, Action carried, string lost)> points,
+                                    List<Joist> attic = null)
         {
             // the walls standing here: their base where no wall or beam is under them on their line
             var walls = new List<(Wall a, LoadProfile bare)>();
-            foreach (var a in b.Walls.Where(a => a.BaseLevelId == lv.Id && a.Direction != WallDirection.NotOrthogonal))
+            foreach (var a in b.Walls.Where(a => attic == null && a.BaseLevelId == lv.Id && a.Direction != WallDirection.NotOrthogonal))
             {
                 var aUp = b.LevelsAlong(a).FirstOrDefault();
                 if (aUp == null || !result.TryGetValue(Key(a.Id, aUp.Id), out var ar)) continue;
@@ -891,10 +974,12 @@ namespace LoadManager
             foreach (var p in points.Where(p => p.load == null || p.load.IsEmpty)) p.carried();
             if (walls.Count == 0 && pts.Count == 0) return;
 
-            var joists = Joists.Of(b, lv);
+            // the attic's floor under a sloped roof (its ceiling joists or trusses) for what the roof's braces put on it; else the level's
+            var joists = attic ?? Joists.Of(b, lv);
+            string member = attic != null ? AtticOf(lv.Id) : lv.Id;
             // the widest spacing on the level: floor trusses at their own (HEIGHTS-RULES H7)
             double sp = joists.Any(j => j.Kind == JoistKind.Trusses) ? Math.Max(Joists.SpacingOf(b, lv), Joists.TrussSpacingOf(b)) : Joists.SpacingOf(b, lv);
-            var loads = joists.Select(j => new JoistLoad { LevelId = lv.Id, AreaId = j.AreaId, Start = j.Start, End = j.End, Length = j.Length }).ToList();
+            var loads = joists.Select(j => new JoistLoad { LevelId = lv.Id, AreaId = j.AreaId, Start = j.Start, End = j.End, Length = j.Length, ByOthers = j.ByOthers, Member = member }).ToList();
             // every wall under the floor is a line of its own beside the joists running its way (no joist lies on a wall: owner
             // 2026-11-16): what stands between it and the joist next to it is shared by the lever rule, its share straight onto
             // the wall. Index −(k + 1) is the wall k.
@@ -907,7 +992,7 @@ namespace LoadManager
                 if (i < 0)
                 {
                     var w = under[-i - 1];
-                    landings.Add(new Landing { Target = w.w.Id, Where = w.alongX ? new Point2(where.X, w.line) : new Point2(w.line, where.Y), Load = load, From = from, Source = lv.Id });
+                    landings.Add(new Landing { Target = w.w.Id, Where = w.alongX ? new Point2(where.X, w.line) : new Point2(w.line, where.Y), Load = load, From = from, Source = member });
                     return;
                 }
                 var j = joists[i];
@@ -917,6 +1002,24 @@ namespace LoadManager
                 var same = loads[i].Points.FirstOrDefault(x => x.From == from && Math.Abs(x.At - u) < 1e-6);
                 if (same != null) { same.Load = same.Load + load; return; }
                 loads[i].Points.Add(new JoistPoint { Where = q, At = u, Load = load, From = from });
+            }
+            // a floor system by others (trusses, I-joists): what lands on it is listed for its maker (owner 2026-11-30)
+            void Allocate(int i, Point2 where, PointLoad load, string from)
+            {
+                if (i < 0 || !joists[i].ByOthers) return;
+                var j = joists[i];
+                var q = j.AlongX ? new Point2(where.X, j.Line) : new Point2(j.Line, where.Y);
+                result.Allocated.Add(new AllocatedLoad { LevelId = lv.Id, AreaId = j.AreaId, From = from, Start = q, End = q, Total = load });
+            }
+            LineLoad Part(LineLoad w, double k) => new LineLoad { Dead = w.Dead * k, Live = w.Live * k, RoofLive = w.RoofLive * k, Snow = w.Snow * k, Wind = w.Wind * k };
+            void LineOn(int i, Point2 p0, Point2 p1, LineLoad load, string from)
+            {
+                var j = joists[i];
+                double u0 = Math.Max(0, Math.Min(j.Length, AlongJ(j, p0))), u1 = Math.Max(0, Math.Min(j.Length, AlongJ(j, p1)));
+                if (u1 < u0) { double t = u0; u0 = u1; u1 = t; }
+                if (u1 - u0 <= 1e-9) return;
+                Point2 At(double u) => j.AlongX ? new Point2(j.Start.X + u, j.Line) : new Point2(j.Line, j.Start.Y + u);
+                loads[i].Lines.Add(new JoistLine { Start = At(u0), End = At(u1), A = u0, B = u1, Load = load, From = from });
             }
 
             // a point: on the joist under it, else shared by the two either side (the lever rule)
@@ -929,7 +1032,7 @@ namespace LoadManager
                                    .Where(t => { double u = t.w.alongX ? p.where.X : p.where.Y; return u >= t.w.lo - Bearing && u <= t.w.hi + Bearing; })
                                    .Select(t => (-(t.k + 1), (t.w.alongX ? p.where.Y : p.where.X) - t.w.line)));
                 var on = near.Where(t => Math.Abs(t.off) <= Bearing).OrderBy(t => Math.Abs(t.off)).ToList();
-                if (on.Count > 0) { On(on[0].i, p.where, p.load, p.from); p.carried(); continue; }
+                if (on.Count > 0) { On(on[0].i, p.where, p.load, p.from); Allocate(on[0].i, p.where, p.load, p.from); p.carried(); continue; }
                 var below = near.Where(t => t.off < 0).OrderByDescending(t => t.off).ToList();
                 var above = near.Where(t => t.off > 0).OrderBy(t => t.off).ToList();
                 if (below.Count > 0 && above.Count > 0 && above[0].off - below[0].off <= 1.5 * sp + 1e-6)
@@ -937,6 +1040,8 @@ namespace LoadManager
                     double g = above[0].off - below[0].off;
                     On(below[0].i, p.where, p.load.Times(above[0].off / g), p.from);
                     On(above[0].i, p.where, p.load.Times(-below[0].off / g), p.from);
+                    Allocate(below[0].i, p.where, p.load.Times(above[0].off / g), p.from);
+                    Allocate(above[0].i, p.where, p.load.Times(-below[0].off / g), p.from);
                     p.carried();
                 }
                 else result.Notes.Add(p.lost);
@@ -964,6 +1069,13 @@ namespace LoadManager
                 foreach (var run in runs)
                 {
                     carried = carried.Plus(bare.Moved(x => x, run[0].at, run[run.Count - 1].at));
+                    if (run.Any(t => t.i >= 0 && joists[t.i].ByOthers))
+                    {
+                        double r0 = run[0].at, r1 = run[run.Count - 1].at;
+                        var part = bare.Moved(x => x - r0, r0, r1);
+                        if (!part.IsEmpty)
+                            result.Allocated.Add(new AllocatedLoad { LevelId = lv.Id, AreaId = joists[run.First(t => t.i >= 0 && joists[t.i].ByOthers).i].AreaId, From = a.Id, Start = PointAt(r0), End = PointAt(r1), IsLine = true, Line = part, Total = part.Total() });
+                    }
                     for (int k = 0; k + 1 < run.Count; k++)
                     {
                         double t0 = run[k].at, t1 = run[k + 1].at, g = t1 - t0;
@@ -985,6 +1097,48 @@ namespace LoadManager
                 double from = 0;
                 foreach (var run in runs) { if (run[0].at - from > 1e-9) rest = rest.Plus(bare.Moved(x => x, from, run[0].at)); from = run[run.Count - 1].at; }
                 if (la - from > 1e-9) rest = rest.Plus(bare.Moved(x => x, from, la));
+                // along a floor system by others (owner 2026-11-30: "allocate it as a line load for trusses to consider"): on the truss
+                // under it, else shared by the two either side of it (the lever rule), stretch by stretch; its ends' reactions go on down
+                if (!rest.IsEmpty)
+                {
+                    var same = joists.Select((j, i) => (j, i)).Where(t => t.j.ByOthers && t.j.AlongX == wx).Select(t =>
+                    {
+                        double u0 = ((wx ? t.j.Start.X : t.j.Start.Y) - s0) * dir, u1 = ((wx ? t.j.End.X : t.j.End.Y) - s0) * dir;
+                        return (t.i, off: t.j.Line - c, lo: Math.Max(0, Math.Min(u0, u1)), hi: Math.Min(la, Math.Max(u0, u1)));
+                    }).Where(t => t.hi - t.lo > 1e-6 && Math.Abs(t.off) <= 1.5 * sp + 1e-6).ToList();
+                    var cuts = same.SelectMany(t => new[] { t.lo, t.hi }).Concat(rest.Steps.SelectMany(st => new[] { st.A, st.B })).OrderBy(x => x)
+                                   .Aggregate(new List<double>(), (l, x) => { if (l.Count == 0 || x - l[l.Count - 1] > 1e-6) l.Add(x); return l; });
+                    var alongIt = new LoadProfile(); var left = new LoadProfile();
+                    string area = null;
+                    for (int k = 0; k + 1 < cuts.Count; k++)
+                    {
+                        double t0 = cuts[k], t1 = cuts[k + 1], tm = (t0 + t1) / 2;
+                        if (!rest.Steps.Any(st => tm > st.A && tm < st.B)) continue;
+                        var w = rest.At(tm);
+                        var here = same.Where(t => t.lo <= tm && tm <= t.hi).ToList();
+                        var onIt = here.Where(t => Math.Abs(t.off) <= Bearing).OrderBy(t => Math.Abs(t.off)).ToList();
+                        var lower = here.Where(t => t.off < -Bearing).OrderByDescending(t => t.off).ToList();
+                        var upper = here.Where(t => t.off > Bearing).OrderBy(t => t.off).ToList();
+                        if (onIt.Count > 0) { LineOn(onIt[0].i, PointAt(t0), PointAt(t1), w, a.Id); area = area ?? joists[onIt[0].i].AreaId; }
+                        else if (lower.Count > 0 && upper.Count > 0 && upper[0].off - lower[0].off <= 1.5 * sp + 1e-6)
+                        {
+                            double g = upper[0].off - lower[0].off;
+                            LineOn(lower[0].i, PointAt(t0), PointAt(t1), Part(w, upper[0].off / g), a.Id);
+                            LineOn(upper[0].i, PointAt(t0), PointAt(t1), Part(w, -lower[0].off / g), a.Id);
+                            area = area ?? joists[lower[0].i].AreaId;
+                        }
+                        else { left = left.Plus(LoadProfile.Uniform(t0, t1, w)); continue; }
+                        alongIt = alongIt.Plus(LoadProfile.Uniform(t0, t1, w));
+                    }
+                    if (!alongIt.IsEmpty)
+                    {
+                        double a0 = alongIt.Start, a1 = alongIt.End;
+                        var line = alongIt.Moved(x => x - a0, a0, a1);
+                        result.Allocated.Add(new AllocatedLoad { LevelId = lv.Id, AreaId = area, From = a.Id, Start = PointAt(a0), End = PointAt(a1), IsLine = true, Along = true, Line = line, Total = line.Total() });
+                        carried = carried.Plus(alongIt);
+                        rest = left;
+                    }
+                }
                 if (!carried.IsEmpty) result.OnJoists[a.Id] = (lv.Id, carried, rest);
                 if (!rest.IsEmpty)
                     result.Notes.Add($"{a.Id} stands on the {lv.Name} framing past the joists it crosses ({rest.Total().Dead:#,0} lb D): that part is not traced down. Draw the wall or beam under it.");
@@ -994,7 +1148,7 @@ namespace LoadManager
             for (int i = 0; i < loads.Count; i++)
             {
                 var J = loads[i];
-                if (J.Points.Count == 0) continue;
+                if (J.Points.Count == 0 && J.Lines.Count == 0) continue;
                 foreach (var x in joists[i].Supports) J.Supports.Add(new BeamSupport { Name = x.Name, At = x.At, Where = x.Where, On = x.On });
                 var sets = Enumerable.Range(0, 5).Select(_ => new BeamLoads()).ToArray();
                 foreach (var p in J.Points)
@@ -1002,18 +1156,23 @@ namespace LoadManager
                     var v = new[] { p.Load.Dead, p.Load.Live, p.Load.RoofLive, p.Load.Snow, p.Load.Wind };
                     for (int k = 0; k < 5; k++) if (v[k] != 0) sets[k].Points.Add((p.At, v[k]));
                 }
+                foreach (var p in J.Lines)
+                {
+                    var v = new[] { p.Load.Dead, p.Load.Live, p.Load.RoofLive, p.Load.Snow, p.Load.Wind };
+                    for (int k = 0; k < 5; k++) if (v[k] != 0) sets[k].Spread.Add((p.A, p.B, v[k]));
+                }
                 var R = BeamStatics.Reactions(J.Length, J.Supports.Select(x => x.At).ToList(), sets);
                 J.Stands = R != null;
                 result.Joists.Add(J);
-                if (R == null) { result.Notes.Add($"A {lv.Name} joist carrying {string.Join(", ", J.Points.Select(p => p.From).Distinct())} cannot stand: not traced down."); continue; }
-                string what = $"The {lv.Name} joists ({string.Join(", ", J.Points.Select(p => p.From).Distinct())})";
+                if (R == null) { result.Notes.Add($"A {lv.Name} joist carrying {string.Join(", ", J.Points.Select(p => p.From).Concat(J.Lines.Select(p => p.From)).Distinct())} cannot stand: not traced down."); continue; }
+                string what = $"The {lv.Name} joists ({string.Join(", ", J.Points.Select(p => p.From).Concat(J.Lines.Select(p => p.From)).Distinct())})";
                 for (int k = 0; k < J.Supports.Count; k++)
                 {
                     var x = J.Supports[k];
                     x.Reaction = new PointLoad { Dead = R[0][k], Live = R[1][k], RoofLive = R[2][k], Snow = R[3][k], Wind = R[4][k] };
                     var up = Lifts(x.Reaction);
                     if (up != null) result.Notes.Add($"{what} pull up on {x.On} at ({x.Where.X:0.##}, {x.Where.Y:0.##}) ({up}): hold them down there.");
-                    if (!IsNil(x.Reaction)) landings.Add(new Landing { Target = x.On, Where = x.Where, Load = x.Reaction, From = what, Source = lv.Id });
+                    if (!IsNil(x.Reaction)) landings.Add(new Landing { Target = x.On, Where = x.Where, Load = x.Reaction, From = what, Source = member });
                 }
             }
         }

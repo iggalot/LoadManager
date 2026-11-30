@@ -409,13 +409,22 @@ namespace LoadManager
             foreach (var id in list)
             {
                 FreeBody one;
+                // an attic floor's joists at a sloped roof's own level: a member of its own (the level's ID is the roof)
+                if (b.Levels.FirstOrDefault(l => GravityLoadPath.AtticOf(l.Id) == id) is Level atticLevel)
+                {
+                    if (!path.Joists.Any(j => j.Member == id)) continue;
+                    one = OfJoists(b, path, atticLevel, id);
+                    AddWind(b, one, lateral, pairs);
+                    bodies.Add(one);
+                    continue;
+                }
                 switch (b.Find(id))
                 {
                     case Wall w: one = OfWall(b, s, path, w); break;
                     case Beam m: one = OfBeam(b, path, m); break;
                     case Column c: one = OfColumn(b, path, c); break;
                     case Level lv when lv.Id == RoofMember(b): one = OfRoof(b, path, lv); break;
-                    case Level lv when path.Joists.Any(j => j.LevelId == lv.Id): one = OfJoists(b, path, lv); break;
+                    case Level lv when path.Joists.Any(j => j.Member == lv.Id): one = OfJoists(b, path, lv, lv.Id); break;
                     default: continue;
                 }
                 AddWind(b, one, lateral, pairs);
@@ -804,21 +813,33 @@ namespace LoadManager
         /// reactions on the walls, beams and columns holding them (I, up), each joist by its own statics. The floor's own loads
         /// are on its walls and beams directly, not here.
         /// </summary>
-        private static FreeBody OfJoists(Building b, GravityLoadPath.Result path, Level lv)
+        private static FreeBody OfJoists(Building b, GravityLoadPath.Result path, Level lv, string member)
         {
-            var list = path.Joists.Where(j => j.LevelId == lv.Id).ToList();
+            var list = path.Joists.Where(j => j.Member == member).ToList();
             double x0 = list.Min(j => Math.Min(j.Start.X, j.End.X)), y0 = list.Min(j => Math.Min(j.Start.Y, j.End.Y));
             double x1 = list.Max(j => Math.Max(j.Start.X, j.End.X)), y1 = list.Max(j => Math.Max(j.Start.Y, j.End.Y));
             double z = lv.Elevation;
-            var fb = New(lv.Id, "joists", new Point2(x0, y0), new Point2(x1, y1), z, z);
+            var fb = New(member, "joists", new Point2(x0, y0), new Point2(x1, y1), z, z);
             foreach (var j in list)
             {
                 foreach (var p in j.Points)
                     fb.Forces.Add(new FreeBodyForce
                     {
-                        Part = FreeBodyPart.Internal, What = $"{p.From} on a joist", Member = fb.Id, Other = p.From, Z = z, Load = ServiceLoad.Of(p.Load),
+                        Part = FreeBodyPart.Internal, What = $"{p.From} on a joist", Member = fb.Id,
+                        // a wall, a column; else a roof member's brace (owner 2026-11-30): the roof's half of the pair
+                        Other = b.Find(p.From) == null ? RoofMember(b) ?? p.From : p.From, Z = z, Load = ServiceLoad.Of(p.Load),
                         PlanStart = p.Where, PlanEnd = p.Where,
                     });
+                // a wall along it (a floor system by others): each uniform stretch its resultant at its middle
+                foreach (var p in j.Lines)
+                {
+                    var mid = new Point2((p.Start.X + p.End.X) / 2, (p.Start.Y + p.End.Y) / 2);
+                    fb.Forces.Add(new FreeBodyForce
+                    {
+                        Part = FreeBodyPart.Internal, What = $"{p.From} along a joist", Member = fb.Id, Other = p.From, Z = z, Load = ServiceLoad.Of(p.Load.Over(p.B - p.A)),
+                        PlanStart = mid, PlanEnd = mid,
+                    });
+                }
                 if (!j.Stands) continue;
                 foreach (var x in j.Supports.Where(x => !(Math.Abs(x.Reaction.Dead) + Math.Abs(x.Reaction.Live) + Math.Abs(x.Reaction.RoofLive) + Math.Abs(x.Reaction.Snow) + Math.Abs(x.Reaction.Wind) < 1e-9)))
                     fb.Forces.Add(new FreeBodyForce

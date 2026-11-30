@@ -41,7 +41,7 @@ namespace LoadManager
             if (b.RidgeBeam() is Beam ridge) ids.Add(ridge.Id);
             if (FreeBody.RoofMember(b) is string roof && path.PlateLoads.Any(x => x.LevelId == roof)) ids.Add(roof);
             // and each level's joists carrying what stands on them (owner 2026-11-12)
-            ids.AddRange(path.Joists.Select(j => j.LevelId).Distinct().Where(x => !ids.Contains(x)));
+            ids.AddRange(path.Joists.Select(j => j.Member ?? j.LevelId).Distinct().Where(x => !ids.Contains(x)));
             foreach (var id in ids)
             {
                 var fb = FreeBody.Of(b, s, path, id);
